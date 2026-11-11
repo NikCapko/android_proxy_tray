@@ -1,155 +1,301 @@
 #!/usr/bin/env python3
-"""Трей-приложение для управления HTTP-прокси на Android через ADB."""
+"""Трей-приложение для управления HTTP-прокси на Android-устройствах через ADB."""
 
 import os
+
+os.environ["PYSTRAY_BACKEND"] = "appindicator"
+
 import subprocess
 import threading
 import time
 
-os.environ["PYSTRAY_BACKEND"] = "appindicator"
 import pystray
 from PIL import Image, ImageDraw
 
 # ============ НАСТРОЙКИ ============
 PROXY_ADDRESS = "192.168.0.209:8888"
-ADB_BIN = "adb"  # или полный путь, например "/usr/bin/adb"
-DEVICE_SERIAL = None  # например "emulator-5554" или None, если одно устройство
-POLL_INTERVAL = 3  # секунд между проверками статуса
+ADB_BIN = "adb"
+POLL_INTERVAL = 3  # секунд между опросами
+ADB_TIMEOUT = 8  # таймаут одной adb-команды
 # ===================================
 
 
-def adb_cmd(*args, timeout=10):
-    """Выполнить adb-команду и вернуть stdout (str) или None при ошибке."""
+# ---------- ADB helpers ----------
+def adb_cmd(*args, serial=None, timeout=ADB_TIMEOUT):
+    """Выполнить adb-команду. serial=None → без -s (для общих команд)."""
     cmd = [ADB_BIN]
-    if DEVICE_SERIAL:
-        cmd += ["-s", DEVICE_SERIAL]
+    if serial:
+        cmd += ["-s", serial]
     cmd += list(args)
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
+        res = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, check=False
         )
-        if result.returncode != 0:
-            print(f"[adb error] {' '.join(cmd)}\n{result.stderr.strip()}")
+        if res.returncode != 0:
+            print(f"[adb error] {' '.join(cmd)}\n{res.stderr.strip()}")
             return None
-        return result.stdout.strip()
+        return res.stdout.strip()
     except FileNotFoundError:
         print(f"[error] adb не найден: {ADB_BIN}")
         return None
     except subprocess.TimeoutExpired:
-        print(f"[error] Таймаут команды: {' '.join(cmd)}")
+        print(f"[error] Таймаут: {' '.join(cmd)}")
         return None
 
 
-def is_proxy_enabled():
-    """Проверить, установлен ли прокси на устройстве."""
-    value = adb_cmd("shell", "settings", "get", "global", "http_proxy")
-    if not value:
-        return False
+def list_devices():
+    """Вернуть список серийников устройств в состоянии device."""
+    out = adb_cmd("devices")
+    if not out:
+        return []
+    serials = []
+    for line in out.splitlines()[1:]:
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            serials.append(parts[0])
+    return serials
+
+
+def get_proxy_state(serial):
+    """True — прокси включён, False — выключен, None — ошибка связи."""
+    value = adb_cmd("shell", "settings", "get", "global", "http_proxy", serial=serial)
+    if value is None:
+        return None
     value = value.strip()
-    # Android возвращает "null", ":0" или "0.0.0.0:0" когда прокси выключен
     if value in ("null", ":0", "0.0.0.0:0", ""):
         return False
     return True
 
 
-def enable_proxy():
+def set_proxy(serial, enabled: bool):
+    if enabled:
+        return (
+            adb_cmd(
+                "shell",
+                "settings",
+                "put",
+                "global",
+                "http_proxy",
+                PROXY_ADDRESS,
+                serial=serial,
+            )
+            is not None
+        )
     return (
-        adb_cmd("shell", "settings", "put", "global", "http_proxy", PROXY_ADDRESS)
+        adb_cmd("shell", "settings", "put", "global", "http_proxy", ":0", serial=serial)
         is not None
     )
 
 
-def disable_proxy():
-    # Надёжный способ — установить :0. При желании можно заменить на delete.
-    return adb_cmd("shell", "settings", "put", "global", "http_proxy", ":0") is not None
-
-
+# ---------- Иконка ----------
 def make_icon(enabled: bool) -> Image.Image:
-    """Нарисовать иконку: зелёная — прокси включён, серая — выключен."""
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     color = (60, 180, 90, 255) if enabled else (150, 150, 150, 255)
     draw.ellipse((4, 4, size - 4, size - 4), fill=color)
-    # Буква "P" как намёк на proxy
     draw.line((24, 18, 24, 46), fill=(255, 255, 255, 255), width=6)
     draw.arc((24, 18, 46, 38), start=-90, end=90, fill=(255, 255, 255, 255), width=6)
     return img
 
 
+# ---------- Приложение ----------
 class ProxyTrayApp:
     def __init__(self):
-        self.enabled = False
+        # serial -> bool|None ; None значит «неизвестно»
+        self.states: dict[str, bool | None] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+
         self.icon = pystray.Icon(
             "android_proxy",
             icon=make_icon(False),
-            title="Android Proxy: проверка...",
+            title="Android Proxy",
             menu=self._build_menu(),
         )
-        self._stop = threading.Event()
 
-    def _build_menu(self):
+    # ---------- меню ----------
+    def _device_submenu(self, serial: str) -> pystray.Menu:
+        state = self.states.get(serial)
+        label = {True: "ВКЛ", False: "ВЫКЛ", None: "?"}[state]
         return pystray.Menu(
             pystray.MenuItem(
-                lambda item: f"Статус: {'ВКЛ' if self.enabled else 'ВЫКЛ'}",
+                f"[{serial}]  прокси: {label}",
                 None,
                 enabled=False,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Включить прокси", self._on_enable, enabled=lambda i: not self.enabled
+                "Включить прокси",
+                self._make_toggle(serial, True),
+                enabled=lambda i: state is not True,
             ),
             pystray.MenuItem(
-                "Выключить прокси", self._on_disable, enabled=lambda i: self.enabled
+                "Выключить прокси",
+                self._make_toggle(serial, False),
+                enabled=lambda i: state is not False,
             ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Обновить статус", self._on_refresh),
-            pystray.MenuItem("Выход", self._on_quit),
         )
 
-    # ---------- обработчики меню ----------
-    def _on_enable(self, icon, item):
-        if enable_proxy():
-            self._update_state(True)
+    def _build_menu(self) -> pystray.Menu:
+        overall = any(v is True for v in self.states.values())
+        any_off = any(v is not True for v in self.states.values())
+        any_on = any(v is True for v in self.states.values())
+        devices = list(self.states.keys())
 
-    def _on_disable(self, icon, item):
-        if disable_proxy():
-            self._update_state(False)
+        items: list[pystray.MenuItem] = [
+            pystray.MenuItem(
+                f"Итого: {'ВКЛ' if overall else 'ВЫКЛ'}",
+                None,
+                enabled=False,
+            ),
+            pystray.Menu.SEPARATOR,
+        ]
+
+        if len(devices) == 1:
+            # ---- Одно устройство: плоское меню ----
+            serial = devices[0]
+            state = self.states.get(serial)
+            label = {True: "ВКЛ", False: "ВЫКЛ", None: "?"}[state]
+            items += [
+                pystray.MenuItem(
+                    f"Устройство: {serial} ({label})",
+                    None,
+                    enabled=False,
+                ),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    "Включить прокси",
+                    self._make_toggle(serial, True),
+                    enabled=lambda i: self.states.get(serial) is not True,
+                ),
+                pystray.MenuItem(
+                    "Выключить прокси",
+                    self._make_toggle(serial, False),
+                    enabled=lambda i: self.states.get(serial) is not False,
+                ),
+            ]
+        elif len(devices) >= 2:
+            # ---- Несколько устройств: подменю ----
+            device_items = [
+                pystray.MenuItem(serial, self._device_submenu(serial))
+                for serial in devices
+            ]
+            items += [
+                pystray.MenuItem("Устройства", pystray.Menu(*device_items)),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    "Включить на всех",
+                    self._on_enable_all,
+                    enabled=lambda i: any_off,
+                ),
+                pystray.MenuItem(
+                    "Выключить на всех",
+                    self._on_disable_all,
+                    enabled=lambda i: any_on,
+                ),
+            ]
+        else:
+            # ---- Нет устройств ----
+            items += [
+                pystray.MenuItem("(нет устройств)", None, enabled=False),
+            ]
+
+        items += [
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Обновить статус", self._on_refresh),
+            pystray.MenuItem("Обновить список устройств", self._on_rescan),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Выход", self._on_quit),
+        ]
+        return pystray.Menu(*items)
+
+    # ---------- действия ----------
+    def _make_toggle(self, serial: str, enabled: bool):
+        def handler(icon, item):
+            ok = set_proxy(serial, enabled)
+            if ok:
+                with self._lock:
+                    self.states[serial] = enabled
+                self._refresh_ui()
+
+        return handler
+
+    def _on_enable_all(self, icon, item):
+        for serial in list(self.states.keys()):
+            if self.states.get(serial) is not True and set_proxy(serial, True):
+                with self._lock:
+                    self.states[serial] = True
+        self._refresh_ui()
+
+    def _on_disable_all(self, icon, item):
+        for serial in list(self.states.keys()):
+            if self.states.get(serial) is not False and set_proxy(serial, False):
+                with self._lock:
+                    self.states[serial] = False
+        self._refresh_ui()
 
     def _on_refresh(self, icon, item):
-        self._update_state(is_proxy_enabled())
+        self._poll_once()
+        self._refresh_ui()
+
+    def _on_rescan(self, icon, item):
+        self._rescan_devices()
+        self._poll_once()
+        self._refresh_ui()
 
     def _on_quit(self, icon, item):
         self._stop.set()
         icon.stop()
 
     # ---------- состояние ----------
-    def _update_state(self, enabled: bool):
-        self.enabled = enabled
-        self.icon.icon = make_icon(enabled)
+    def _refresh_ui(self):
+        with self._lock:
+            overall = any(v is True for v in self.states.values())
+        self.icon.icon = make_icon(overall)
         self.icon.title = (
             f"Android Proxy: ВКЛ ({PROXY_ADDRESS})"
-            if enabled
+            if overall
             else "Android Proxy: ВЫКЛ"
         )
-        # Пересобрать меню, чтобы обновились enabled-флаги пунктов
         self.icon.menu = self._build_menu()
+
+    def _rescan_devices(self):
+        devices = list_devices()
+        with self._lock:
+            for d in devices:
+                self.states.setdefault(d, None)
+            # удалить устройства, которых больше нет
+            for d in list(self.states.keys()):
+                if d not in devices:
+                    del self.states[d]
+
+    def _poll_once(self):
+        with self._lock:
+            serials = list(self.states.keys())
+        for serial in serials:
+            state = get_proxy_state(serial)
+            if state is not None:
+                with self._lock:
+                    self.states[serial] = state
 
     def _poll_loop(self):
         while not self._stop.is_set():
             try:
-                self._update_state(is_proxy_enabled())
+                self._poll_once()
+                self._refresh_ui()
             except Exception as exc:  # noqa: BLE001
                 print(f"[poll error] {exc}")
             self._stop.wait(POLL_INTERVAL)
 
+    # ---------- запуск ----------
     def run(self):
-        # Первичная проверка + фоновый опрос
-        self._update_state(is_proxy_enabled())
+        self._rescan_devices()
+        self._poll_once()
+        self._refresh_ui()
         threading.Thread(target=self._poll_loop, daemon=True).start()
         self.icon.run()
 
