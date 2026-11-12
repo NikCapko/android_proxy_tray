@@ -5,7 +5,8 @@
 
 Иконка в системном трее показывает, включён ли прокси хотя бы на одном
 устройстве, а через контекстное меню можно включать/выключать прокси
-как на конкретном устройстве, так и на всех сразу.
+как на конкретном устройстве, так и на всех сразу. Адрес прокси
+хранится в конфиг-файле и меняется прямо из трея.
 
 ## Возможности
 
@@ -17,6 +18,8 @@
   - несколько устройств → подменю «Устройства» с отдельными пунктами
     для каждого, плюс «Включить на всех» / «Выключить на всех»;
   - нет устройств → пункты неактивны, показывается «(нет устройств)».
+- ⚙️ Адрес прокси хранится в `~/.config/android-proxy-tray/config.toml`
+  и меняется из меню без перезапуска.
 - 🔄 Фоновый опрос статуса (раз в 3 секунды) — если прокси включили
   вручную на телефоне, иконка это подхватит.
 - ➕ Пункт «Обновить список устройств» — на случай подключения/отключения
@@ -25,16 +28,17 @@
 ## Требования
 
 - **Arch Linux** (или другой дистрибутив с GTK/AppIndicator).
-- **Python 3.10+** (используется синтаксис `bool | None`).
+- **Python 3.11+** (используется встроенный `tomllib` и синтаксис `bool | None`).
 - **ADB** из пакета `android-tools`.
 - **AppIndicator** и **PyGObject** — для отображения иконки в трее.
+- **tk** — для диалога ввода адреса прокси.
 - Настроенный ADB: включённая USB-отладка на телефоне и авторизация
   компьютера (`adb devices` показывает `device`, а не `unauthorized`).
 
 ### Системные пакеты
 
 ```bash
-sudo pacman -S android-tools python-gobject gtk3 libappindicator-gtk3
+sudo pacman -S android-tools python-gobject gtk3 libappindicator-gtk3 tk
 ```
 
 > **GNOME:** иконки AppIndicator без расширения не видны.
@@ -68,8 +72,15 @@ source .venv/bin/activate
 
 ```bash
 pip install --upgrade pip
-pip install pystray pillow PyGObject
+pip install pystray pillow PyGObject tomli-w
 ```
+
+| Пакет       | Зачем                                                       |
+|-------------|-------------------------------------------------------------|
+| `pystray`   | иконка в трее и меню                                        |
+| `Pillow`    | отрисовка иконки                                            |
+| `PyGObject` | бэкенд AppIndicator (модуль `gi`)                           |
+| `tomli-w`   | **запись** конфига. Чтение работает и без него (`tomllib`) |
 
 > **Почему `PyGObject` ставится через pip, а не берётся из системы?**
 > В `venv` по умолчанию системные пакеты не видны, поэтому `import gi`
@@ -83,20 +94,64 @@ pip install pystray pillow PyGObject
 > rm -rf .venv
 > python -m venv .venv --system-site-packages
 > source .venv/bin/activate
-> pip install pystray pillow
+> pip install pystray pillow tomli-w
 > ```
 > (тогда `python-gobject` из `pacman` будет виден внутри `venv`).
 
-## Настройка
+## Конфигурация
 
-Все параметры — в начале файла `main.py`:
+Файл конфига:
 
-```python
-PROXY_ADDRESS  = "192.168.0.209:8888"   # адрес HTTP-прокси
-ADB_BIN        = "adb"                  # путь к adb (если не в PATH — полный путь)
-POLL_INTERVAL  = 3                      # интервал опроса статуса, сек
-ADB_TIMEOUT    = 8                      # таймаут одной adb-команды, сек
 ```
+~/.config/android-proxy-tray/config.toml
+```
+
+(путь учитывает `$XDG_CONFIG_HOME`, если он задан).
+
+**Файл создаётся автоматически** при первом запуске со значениями
+по умолчанию. Все поля опциональны: если чего-то не хватает, берётся
+значение из `DEFAULT_CONFIG` в `main.py`.
+
+### Пример
+
+```toml
+[proxy]
+address = "192.168.0.209:8888"
+
+[adb]
+bin = "adb"
+timeout = 8
+
+[ui]
+poll_interval = 3
+```
+
+### Поля
+
+| Секция | Ключ            | По умолчанию            | Описание                                        |
+|--------|-----------------|-------------------------|-------------------------------------------------|
+| `proxy`| `address`       | `192.168.0.209:8888`    | Адрес HTTP-прокси в формате `host:port`         |
+| `adb`  | `bin`           | `adb`                   | Путь к `adb` (если не в `PATH` — полный путь)   |
+| `adb`  | `timeout`       | `8`                     | Таймаут одной adb-команды, секунд               |
+| `ui`   | `poll_interval` | `3`                     | Интервал фонового опроса статуса, секунд        |
+
+### Смена адреса из трея
+
+В меню есть пункт **«Адрес прокси: …»** — по клику открывается диалог
+ввода (`tkinter`). После подтверждения:
+
+1. адрес применяется в памяти сразу;
+2. записывается в `config.toml` (если установлен `tomli-w`);
+3. тултип иконки обновляется.
+
+> **Важно:** смена адреса **не переключает** прокси автоматически.
+> Если прокси уже включён на устройстве, в нём останется старый адрес —
+> выключите и включите прокси заново (или используйте «Выключить на всех» →
+> «Включить на всех»), чтобы применить новый адрес.
+
+Если отредактировать `config.toml` вручную, приложение подхватит
+изменения **только при следующем запуске**. Меняйте адрес через меню
+или перезапускайте приложение.
 
 ## Запуск
 
@@ -137,6 +192,8 @@ R58M12345	device
 Включить прокси        (неактивно)
 Выключить прокси
 ─────────────
+Адрес прокси: 192.168.0.209:8888
+─────────────
 Обновить статус
 Обновить список устройств
 ─────────────
@@ -155,6 +212,8 @@ R58M12345	device
 Включить на всех
 Выключить на всех
 ─────────────
+Адрес прокси: 192.168.0.209:8888
+─────────────
 Обновить статус
 Обновить список устройств
 ─────────────
@@ -168,11 +227,19 @@ R58M12345	device
 ─────────────
 (нет устройств)
 ─────────────
+Адрес прокси: 192.168.0.209:8888
+─────────────
 Обновить статус
 Обновить список устройств
 ─────────────
 Выход
 ```
+
+### Диалог ввода адреса
+
+Пункт «Адрес прокси: …» открывает системный диалог (`tkinter`) с текущим
+значением. Введите `host:port` (например, `192.168.0.209:8888`) и
+подтвердите. Отмена — ничего не меняется.
 
 ## Как это работает
 
@@ -183,7 +250,7 @@ R58M12345	device
 adb -s <SERIAL> shell settings get global http_proxy
 
 # включение
-adb -s <SERIAL> shell settings put global http_proxy "192.168.0.209:8888"
+adb -s <SERIAL> shell settings put global http_proxy "<адрес из конфига>"
 
 # выключение
 adb -s <SERIAL> shell settings put global http_proxy :0
@@ -252,6 +319,28 @@ journalctl --user -u android-proxy-tray -f
 - Проверьте, что `libappindicator-gtk3` установлен.
 - Запустите `python main.py` из терминала — в консоли будут ошибки.
 
+### Диалог «Адрес прокси» не открывается
+
+`tkinter` не установлен. Поставьте пакет:
+
+```bash
+sudo pacman -S tk
+```
+
+В консоли при этом будет строка `[ui] tkinter не установлен (pacman -S tk)`.
+
+### «Адрес изменён в памяти, но не сохранён на диск»
+
+Не установлен `tomli-w` (нужен для записи TOML). Установите:
+
+```bash
+source .venv/bin/activate
+pip install tomli-w
+```
+
+Или отредактируйте `~/.config/android-proxy-tray/config.toml` вручную —
+при следующем запуске значение подхватится.
+
 ### `adb: more than one device/emulator`
 
 Это нормально: приложение всегда передаёт `-s <SERIAL>`, кроме
@@ -273,7 +362,15 @@ journalctl --user -u android-proxy-tray -f
 android-proxy-tray/
 ├── main.py          # всё приложение
 ├── README.md
+├── LICENSE          # GPL-3.0
+├── .gitignore       # .venv/, __pycache__/, *.pyc
 └── .venv/           # виртуальное окружение (не коммитить)
+```
+
+Конфиг создаётся отдельно:
+
+```
+~/.config/android-proxy-tray/config.toml
 ```
 
 ## Лицензия
@@ -282,3 +379,21 @@ android-proxy-tray/
 (или любой более поздней версии)**.
 
 Полный текст — в файле [`LICENSE`](LICENSE).
+
+```
+android-proxy-tray
+Copyright (C) 2026 NikCapko
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+```

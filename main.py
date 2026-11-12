@@ -17,21 +17,83 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import os
+
 os.environ["PYSTRAY_BACKEND"] = "appindicator"
 
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pystray
+import tomli_w
 from PIL import Image, ImageDraw
 
-# ============ НАСТРОЙКИ ============
-PROXY_ADDRESS = "192.168.0.209:8888"
-ADB_BIN = "adb"
-POLL_INTERVAL = 3  # секунд между опросами
-ADB_TIMEOUT = 8  # таймаут одной adb-команды
-# ===================================
+# ============ КОНФИГ ============
+DEFAULT_CONFIG = {
+    "proxy": {"address": "192.168.0.209:8888"},
+    "adb": {"bin": "adb", "timeout": 8},
+    "ui": {"poll_interval": 3},
+}
+
+
+def config_path() -> Path:
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "android-proxy-tray" / "config.toml"
+
+
+def load_config() -> dict:
+    path = config_path()
+    cfg = {k: dict(v) for k, v in DEFAULT_CONFIG.items()}  # глубокий клон
+
+    if not path.exists():
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if tomli_w is not None:
+                with path.open("wb") as f:
+                    tomli_w.dump(cfg, f)
+                print(f"[config] создан {path}")
+            else:
+                # без tomli-w просто не создаём файл
+                print(f"[config] файл не найден, используются значения по умолчанию")
+        except Exception as exc:
+            print(f"[config] не удалось создать {path}: {exc}")
+        return cfg
+
+    try:
+        with path.open("rb") as f:
+            user = tomllib.load(f)
+    except Exception as exc:
+        print(f"[config] ошибка чтения {path}: {exc}, беру дефолты")
+        return cfg
+
+    for section, values in user.items():
+        if isinstance(values, dict):
+            cfg.setdefault(section, {}).update(values)
+    return cfg
+
+
+def save_config(cfg: dict) -> bool:
+    if tomli_w is None:
+        print("[config] tomli-w не установлен — сохранение невозможно")
+        return False
+    path = config_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("wb") as f:
+            tomli_w.dump(cfg, f)
+        return True
+    except Exception as exc:
+        print(f"[config] ошибка записи {path}: {exc}")
+        return False
+
+
+CFG = load_config()
+PROXY_ADDRESS = CFG["proxy"]["address"]
+ADB_BIN = CFG["adb"]["bin"]
+ADB_TIMEOUT = int(CFG["adb"]["timeout"])
+POLL_INTERVAL = int(CFG["ui"]["poll_interval"])
+# ===============================
 
 
 # ---------- ADB helpers ----------
@@ -102,6 +164,31 @@ def set_proxy(serial, enabled: bool):
         adb_cmd("shell", "settings", "put", "global", "http_proxy", ":0", serial=serial)
         is not None
     )
+
+
+def ask_proxy_address(current: str) -> str | None:
+    """Показать диалог ввода адреса. Вернуть строку или None, если отменили."""
+    try:
+        import tkinter as tk
+        from tkinter import simpledialog
+    except ImportError:
+        print("[ui] tkinter не установлен (pacman -S tk)")
+        return None
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    value = simpledialog.askstring(
+        "Android Proxy",
+        "Адрес прокси (host:port):",
+        initialvalue=current,
+        parent=root,
+    )
+    root.destroy()
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
 
 
 # ---------- Иконка ----------
@@ -222,10 +309,31 @@ class ProxyTrayApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Обновить статус", self._on_refresh),
             pystray.MenuItem("Обновить список устройств", self._on_rescan),
+            pystray.MenuItem(
+                f"Адрес прокси: {PROXY_ADDRESS}",
+                self._on_edit_proxy,
+            ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Выход", self._on_quit),
         ]
         return pystray.Menu(*items)
+
+    def _on_edit_proxy(self, icon, item):
+        global PROXY_ADDRESS
+        new_addr = ask_proxy_address(PROXY_ADDRESS)
+        if not new_addr or new_addr == PROXY_ADDRESS:
+            return
+        PROXY_ADDRESS = new_addr
+        CFG["proxy"]["address"] = new_addr
+        if save_config(CFG):
+            print(f"[config] адрес прокси сохранён: {new_addr}")
+        else:
+            print(f"[config] адрес изменён в памяти, но не сохранён на диск")
+        self._refresh_ui()
+
+        for serial, state in list(self.states.items()):
+            if state is True:
+                set_proxy(serial, True)
 
     # ---------- действия ----------
     def _make_toggle(self, serial: str, enabled: bool):
