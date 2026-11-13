@@ -20,9 +20,11 @@ import os
 
 os.environ["PYSTRAY_BACKEND"] = "appindicator"
 
+import shutil
+import socket
 import subprocess
 import threading
-import time
+import tomllib
 from pathlib import Path
 
 import pystray
@@ -31,7 +33,12 @@ from PIL import Image, ImageDraw
 
 # ============ КОНФИГ ============
 DEFAULT_CONFIG = {
-    "proxy": {"address": "192.168.0.209:8888"},
+    "proxy": {
+        "address": "192.168.0.209:8888",
+        "launcher": "",  # путь к исполняемому файлу-скрипту; "" = выключено
+        "launcher_args": [],  # список аргументов
+        "launcher_cwd": "",  # рабочий каталог; "" = текущий
+    },
     "adb": {"bin": "adb", "timeout": 8},
     "ui": {"poll_interval": 3},
 }
@@ -44,7 +51,14 @@ def config_path() -> Path:
 
 def load_config() -> dict:
     path = config_path()
-    cfg = {k: dict(v) for k, v in DEFAULT_CONFIG.items()}  # глубокий клон
+    cfg = {k: dict(v) for k, v in DEFAULT_CONFIG.items()}
+
+    if not path.exists():
+        try:
+            ensure_config_file()
+        except Exception as exc:
+            print(f"[config] не удалось создать {path}: {exc}")
+        return cfg
 
     if not path.exists():
         try:
@@ -90,10 +104,25 @@ def save_config(cfg: dict) -> bool:
 
 CFG = load_config()
 PROXY_ADDRESS = CFG["proxy"]["address"]
+PROXY_LAUNCHER = CFG["proxy"].get("launcher", "")
+LAUNCHER_ARGS = list(CFG["proxy"].get("launcher_args", []))
+LAUNCHER_CWD = CFG["proxy"].get("launcher_cwd", "") or None
 ADB_BIN = CFG["adb"]["bin"]
 ADB_TIMEOUT = int(CFG["adb"]["timeout"])
 POLL_INTERVAL = int(CFG["ui"]["poll_interval"])
 # ===============================
+
+
+def get_local_ip() -> str | None:
+    """IP в локальной сети, через который виден телефон (UDP-трюк)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
 
 
 # ---------- ADB helpers ----------
@@ -167,28 +196,157 @@ def set_proxy(serial, enabled: bool):
 
 
 def ask_proxy_address(current: str) -> str | None:
-    """Показать диалог ввода адреса. Вернуть строку или None, если отменили."""
+    """Диалог ввода host:port + кнопка подстановки локального IP."""
     try:
         import tkinter as tk
-        from tkinter import simpledialog
     except ImportError:
         print("[ui] tkinter не установлен (pacman -S tk)")
         return None
 
     root = tk.Tk()
+    root.title("Адрес прокси")
+    root.attributes("-topmost", True)
+    root.resizable(False, False)
+
+    tk.Label(root, text="Адрес прокси (host:port):").grid(
+        row=0, column=0, columnspan=3, sticky="w", padx=10, pady=(10, 2)
+    )
+    entry = tk.Entry(root, width=32)
+    entry.insert(0, current)
+    entry.grid(row=1, column=0, columnspan=3, padx=10, sticky="we")
+    entry.focus_set()
+    entry.selection_range(0, tk.END)
+
+    def insert_local_ip():
+        ip = get_local_ip()
+        if not ip:
+            print("[ui] не удалось определить локальный IP")
+            return
+        # подставляем только host, порт оставляем как в текущем поле
+        text = entry.get().strip()
+        port = "8888"
+        if ":" in text:
+            port = text.rsplit(":", 1)[1] or port
+        entry.delete(0, tk.END)
+        entry.insert(0, f"{ip}:{port}")
+
+    result = {"value": None}
+
+    def on_ok():
+        result["value"] = entry.get().strip() or None
+        root.destroy()
+
+    def on_cancel():
+        root.destroy()
+
+    tk.Button(root, text="Подставить IP компьютера", command=insert_local_ip).grid(
+        row=2, column=0, columnspan=3, padx=10, pady=(6, 0), sticky="we"
+    )
+    tk.Button(root, text="Отмена", command=on_cancel).grid(
+        row=3, column=0, padx=10, pady=10, sticky="we"
+    )
+    tk.Button(root, text="OK", command=on_ok).grid(
+        row=3, column=1, columnspan=2, padx=10, pady=10, sticky="we"
+    )
+
+    root.bind("<Return>", lambda e: on_ok())
+    root.bind("<Escape>", lambda e: on_cancel())
+    root.mainloop()
+    return result["value"]
+
+
+def ask_file_path(title: str, initial: str = "") -> str | None:
+    """Диалог выбора исполняемого файла. None = отмена."""
+    try:
+        from tkinter import Tk, filedialog
+    except ImportError:
+        print("[ui] tkinter не установлен (pacman -S tk)")
+        return None
+
+    root = Tk()
     root.withdraw()
     root.attributes("-topmost", True)
-    value = simpledialog.askstring(
-        "Android Proxy",
-        "Адрес прокси (host:port):",
-        initialvalue=current,
-        parent=root,
+    path = filedialog.askopenfilename(
+        title=title,
+        initialfile=initial or None,
+        filetypes=[
+            ("Исполняемые и скрипты", "*.sh *.py *"),
+            ("Все файлы", "*"),
+        ],
     )
     root.destroy()
-    if value is None:
+    if not path:
         return None
-    value = value.strip()
-    return value or None
+    return path
+
+
+def open_in_editor(path: Path) -> bool:
+    """Открыть файл в $VISUAL / $EDITOR / xdg-open. True — если удалось запустить."""
+    editors: list[list[str]] = []
+    for env in ("VISUAL", "EDITOR"):
+        value = os.environ.get(env, "").strip()
+        if value:
+            # Поддержка значений вида "code --wait" или "vim"
+            editors.append(value.split())
+            break
+    if not editors:
+        # Фолбэк — системный ассоциатор
+        if shutil.which("xdg-open"):
+            editors.append(["xdg-open"])
+        elif shutil.which("gio"):
+            editors.append(["gio", "open"])
+        else:
+            print("[config] не найден ни $VISUAL/$EDITOR, ни xdg-open/gio")
+            return False
+
+    cmd = editors[0] + [str(path)]
+    try:
+        subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        print(f"[config] открываю: {' '.join(cmd)}")
+        return True
+    except FileNotFoundError:
+        print(f"[config] редактор не найден: {cmd[0]}")
+        return False
+    except OSError as exc:
+        print(f"[config] ошибка запуска редактора: {exc}")
+        return False
+
+
+def ensure_config_file() -> Path:
+    """Создать config.toml из DEFAULT_CONFIG, если его нет. Вернуть путь."""
+    path = config_path()
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if tomli_w is None:
+        # без tomli-w пишем хотя бы минимальный текст
+        path.write_text(
+            "# config для android-proxy-tray\n"
+            "# tomli-w не установлен — файл создан вручную\n"
+            "[proxy]\n"
+            f'address = "{DEFAULT_CONFIG["proxy"]["address"]}"\n'
+            'launcher = ""\n'
+            "launcher_args = []\n"
+            'launcher_cwd = ""\n'
+            "\n[adb]\n"
+            f'bin = "{DEFAULT_CONFIG["adb"]["bin"]}"\n'
+            f"timeout = {DEFAULT_CONFIG['adb']['timeout']}\n"
+            "\n[ui]\n"
+            f"poll_interval = {DEFAULT_CONFIG['ui']['poll_interval']}\n",
+            encoding="utf-8",
+        )
+        print(f"[config] создан (без tomli-w): {path}")
+    else:
+        with path.open("wb") as f:
+            tomli_w.dump(DEFAULT_CONFIG, f)
+        print(f"[config] создан: {path}")
+    return path
 
 
 # ---------- Иконка ----------
@@ -210,6 +368,9 @@ class ProxyTrayApp:
         self.states: dict[str, bool | None] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
+
+        self.launcher_proc: subprocess.Popen | None = None
+        self._launcher_lock = threading.Lock()
 
         self.icon = pystray.Icon(
             "android_proxy",
@@ -307,12 +468,29 @@ class ProxyTrayApp:
 
         items += [
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Обновить статус", self._on_refresh),
-            pystray.MenuItem("Обновить список устройств", self._on_rescan),
+
             pystray.MenuItem(
                 f"Адрес прокси: {PROXY_ADDRESS}",
                 self._on_edit_proxy,
             ),
+            pystray.MenuItem(
+                f"Скрипт прокси: {PROXY_LAUNCHER or '(не задан)'}",
+                self._on_edit_launcher,
+            ),
+            pystray.MenuItem(
+                "Остановить прокси"
+                if self._is_launcher_running()
+                else "Запустить прокси",
+                self._on_stop_launcher
+                if self._is_launcher_running()
+                else self._on_start_launcher,
+                enabled=lambda i: bool(PROXY_LAUNCHER) or self._is_launcher_running(),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Обновить статус", self._on_refresh),
+            pystray.MenuItem("Обновить список устройств", self._on_rescan),
+            pystray.MenuItem("Открыть конфиг", self._on_open_config),
+            pystray.MenuItem("Перечитать конфиг", self._on_reload_config),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Выход", self._on_quit),
         ]
@@ -370,6 +548,7 @@ class ProxyTrayApp:
         self._refresh_ui()
 
     def _on_quit(self, icon, item):
+        self._stop_launcher()
         self._stop.set()
         icon.stop()
 
@@ -412,6 +591,101 @@ class ProxyTrayApp:
             except Exception as exc:  # noqa: BLE001
                 print(f"[poll error] {exc}")
             self._stop.wait(POLL_INTERVAL)
+
+    # ---------- лаунчер прокси ----------
+    def _is_launcher_running(self) -> bool:
+        with self._launcher_lock:
+            return self.launcher_proc is not None and self.launcher_proc.poll() is None
+
+    def _start_launcher(self):
+        global PROXY_LAUNCHER
+        if not PROXY_LAUNCHER:
+            print("[launcher] путь не задан — откройте «Настройки прокси…»")
+            return
+        if self._is_launcher_running():
+            print("[launcher] уже запущен")
+            return
+        cmd = [PROXY_LAUNCHER, *LAUNCHER_ARGS]
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=LAUNCHER_CWD,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,  # отвязать от нашего процесса
+            )
+        except FileNotFoundError:
+            print(f"[launcher] файл не найден: {PROXY_LAUNCHER}")
+            return
+        except OSError as exc:
+            print(f"[launcher] ошибка запуска: {exc}")
+            return
+        with self._launcher_lock:
+            self.launcher_proc = proc
+        print(f"[launcher] запущен PID={proc.pid}: {' '.join(cmd)}")
+        self._refresh_ui()
+
+    def _stop_launcher(self):
+        with self._launcher_lock:
+            proc = self.launcher_proc
+            self.launcher_proc = None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        except Exception as exc:
+            print(f"[launcher] ошибка остановки: {exc}")
+        print("[launcher] остановлен")
+        self._refresh_ui()
+
+    def _on_start_launcher(self, icon, item):
+        self._start_launcher()
+
+    def _on_stop_launcher(self, icon, item):
+        self._stop_launcher()
+
+    def _on_edit_launcher(self, icon, item):
+        global PROXY_LAUNCHER, LAUNCHER_ARGS, LAUNCHER_CWD
+        path = ask_file_path(
+            "Путь к скрипту/программе прокси",
+            initial=PROXY_LAUNCHER,
+        )
+        if path is None:
+            return
+        PROXY_LAUNCHER = path.strip()
+        CFG["proxy"]["launcher"] = PROXY_LAUNCHER
+        if save_config(CFG):
+            print(f"[config] launcher сохранён: {PROXY_LAUNCHER or '(пусто)'}")
+        self._refresh_ui()
+
+    def _on_reload_config(self, icon, item):
+        global PROXY_ADDRESS, PROXY_LAUNCHER, LAUNCHER_ARGS, LAUNCHER_CWD
+        global ADB_BIN, ADB_TIMEOUT, POLL_INTERVAL
+        new_cfg = load_config()
+        PROXY_ADDRESS  = new_cfg["proxy"]["address"]
+        PROXY_LAUNCHER = new_cfg["proxy"].get("launcher", "")
+        LAUNCHER_ARGS  = list(new_cfg["proxy"].get("launcher_args", []))
+        LAUNCHER_CWD   = new_cfg["proxy"].get("launcher_cwd", "") or None
+        ADB_BIN        = new_cfg["adb"]["bin"]
+        ADB_TIMEOUT    = int(new_cfg["adb"]["timeout"])
+        POLL_INTERVAL  = int(new_cfg["ui"]["poll_interval"])
+        # заменяем глобальный CFG, чтобы последующие save_config писали поверх
+        CFG.clear()
+        CFG.update(new_cfg)
+        print("[config] перечитан")
+        self._refresh_ui()
+
+    def _on_open_config(self, icon, item):
+        try:
+            path = ensure_config_file()
+        except Exception as exc:
+            print(f"[config] не удалось создать {path}: {exc}")
+            return
+        open_in_editor(path)
 
     # ---------- запуск ----------
     def run(self):
