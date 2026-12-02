@@ -20,6 +20,7 @@ import io
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -697,6 +698,7 @@ class ProxyTrayApp:
         self._stop = threading.Event()
 
         self.launcher_proc: subprocess.Popen | None = None
+        self.launcher_pgid: int | None = None
         self._launcher_lock = threading.Lock()
 
         # Отпечаток последнего отрисованного состояния UI: позволяет не
@@ -932,11 +934,43 @@ class ProxyTrayApp:
             self._stop.wait(POLL_INTERVAL)
 
     # ---------- лаунчер прокси ----------
+    @staticmethod
+    def _group_alive(pgid: int) -> bool:
+        """Есть ли ещё живые процессы в группе pgid (сигнал 0)."""
+        try:
+            os.killpg(pgid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+    @staticmethod
+    def _wait_group_gone(
+        pgid: int, proc: subprocess.Popen | None, timeout: float
+    ) -> bool:
+        """Дождаться, пока в группе не останется процессов."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if proc is not None:
+                proc.poll()  # собрать статус прямого потомка, чтобы не висел зомби
+            if not ProxyTrayApp._group_alive(pgid):
+                return True
+            time.sleep(0.1)
+        return False
+
     def _is_launcher_running(self) -> bool:
         if is_macos_app(PROXY_LAUNCHER):
             return macos_app_running(PROXY_LAUNCHER)
         with self._launcher_lock:
-            return self.launcher_proc is not None and self.launcher_proc.poll() is None
+            proc = self.launcher_proc
+            pgid = self.launcher_pgid
+        if proc is None:
+            return False
+        if proc.poll() is None:
+            return True
+        # Обёртка завершилась, но её потомки (java и т.п.) могли остаться.
+        return pgid is not None and self._group_alive(pgid)
 
     def _start_launcher(self):
         global PROXY_LAUNCHER
@@ -967,6 +1001,8 @@ class ProxyTrayApp:
             return
         with self._launcher_lock:
             self.launcher_proc = proc
+            # start_new_session=True → лидер сессии, pid совпадает с pgid
+            self.launcher_pgid = proc.pid
         print(f"[launcher] запущен PID={proc.pid}: {' '.join(cmd)}")
         self._refresh_ui()
 
@@ -1038,16 +1074,43 @@ class ProxyTrayApp:
             self._stop_macos_app()
         with self._launcher_lock:
             proc = self.launcher_proc
+            pgid = self.launcher_pgid
             self.launcher_proc = None
-        if proc is None or proc.poll() is not None:
+            self.launcher_pgid = None
+
+        if proc is None and pgid is None:
             return
+        if pgid is None:
+            pgid = proc.pid
+
+        if not self._group_alive(pgid):
+            if proc is not None:
+                proc.poll()
+            self._refresh_ui()
+            return
+
+        # Лаунчер может быть обёрткой (шелл-скрипт), запускающей настоящий
+        # процесс (java и т.п.) как потомка. Поэтому завершаем всю группу,
+        # а не только прямой дочерний процесс.
         try:
-            proc.terminate()
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        except Exception as exc:
+            os.killpg(pgid, signal.SIGTERM)
+            print(f"[launcher] SIGTERM группе {pgid}")
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
             print(f"[launcher] ошибка остановки: {exc}")
+            return
+
+        if not self._wait_group_gone(pgid, proc, 5):
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+                print(f"[launcher] SIGKILL группе {pgid} (не завершилась за 5 с)")
+            except ProcessLookupError:
+                pass
+            except OSError as exc:
+                print(f"[launcher] ошибка SIGKILL: {exc}")
+            self._wait_group_gone(pgid, proc, 2)
+
         print("[launcher] остановлен")
         self._refresh_ui()
 
