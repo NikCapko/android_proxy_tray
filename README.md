@@ -258,6 +258,85 @@ R58M12345	device
 Если устройство в состоянии `unauthorized` — разблокируйте телефон
 и подтвердите отпечаток компьютера.
 
+## Сборка бинарника
+
+Бинарник собирается через [PyInstaller](https://pyinstaller.org/).
+Кросс-компиляции нет: Linux-файл собирается на Linux, macOS — на macOS
+(под архитектуру текущей машины). Скрипт `build.py` одинаковый для обеих
+платформ.
+
+```bash
+source .venv/bin/activate
+pip install -r requirements-build.txt
+python build.py
+```
+
+Результат — один исполняемый файл в `dist/`:
+
+```
+dist/android-proxy-tray-linux-x86_64
+dist/android-proxy-tray-macos-arm64
+```
+
+SVG-иконки из `icons/` и `resvg-py` упаковываются внутрь, поэтому готовый
+файл не зависит от исходников.
+
+| Опция        | Что делает                                                   |
+|--------------|--------------------------------------------------------------|
+| `--onedir`   | каталог с файлами вместо одного файла (быстрее стартует)     |
+| `--windowed` | без консоли; на macOS даёт `.app`-бандл                      |
+| `--name ИМЯ` | своё имя артефакта вместо `android-proxy-tray-<os>-<arch>`   |
+
+Запуск собранного файла:
+
+```bash
+./dist/android-proxy-tray-macos-arm64
+```
+
+> На Linux на целевой машине по-прежнему нужны системные GTK/AppIndicator
+> и `adb` — как и при запуске из исходников.
+
+### Запуск без терминала
+
+**macOS.** Обычная сборка — консольный бинарник, поэтому при двойном
+клике в Finder откроется Terminal. Чтобы запускать приложение из Finder
+или Dock без терминала, соберите `.app`:
+
+```bash
+python build.py --windowed
+open dist/android-proxy-tray-macos-arm64.app   # или двойной клик в Finder
+```
+
+В `Info.plist` бандла скрипт выставляет `LSUIElement = True`, поэтому
+приложение живёт только в строке меню и не показывает иконку в Dock.
+Бандл подписывается ad-hoc (без сертификата); при переносе на другой Mac
+Gatekeeper может попросить открыть его через контекстное меню →
+**«Открыть»**, либо:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/android-proxy-tray-macos-arm64.app
+```
+
+**Linux.** Собранный файл не требует терминала: запускайте его из
+файлового менеджера или добавьте ярлык
+`~/.local/share/applications/android-proxy-tray.desktop`:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Android Proxy Tray
+Exec=/полный/путь/android-proxy-tray-linux-x86_64
+Icon=/полный/путь/icons/tray-off.svg
+Terminal=false
+Categories=Utility;
+```
+
+**Автозапуск.** И на Linux, и на macOS собранный файл можно указать
+в systemd/launchd из раздела «Автозапуск» вместо `.venv/bin/python
+main.py`. Для Linux это сам бинарник, для macOS-бандла — файл внутри
+`...app/Contents/MacOS/android-proxy-tray-macos-arm64`. Тогда приложение
+стартует при входе в систему, без терминала и Finder.
+
 ## Использование
 
 ### Одно устройство
@@ -605,8 +684,10 @@ pip install tomli-w
 ```
 android-proxy-tray/
 ├── main.py          # всё приложение
+├── build.py         # сборка бинарника через PyInstaller
 ├── icons/           # SVG-иконки трея (ВКЛ/ВЫКЛ)
 ├── requirements.txt # Python-зависимости для pip
+├── requirements-build.txt # зависимости для сборки
 ├── README.md
 ├── LICENSE          # GPL-3.0
 ├── .gitignore       # .venv/, __pycache__/, *.pyc

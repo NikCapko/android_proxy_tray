@@ -30,8 +30,10 @@ Android-устройствах через `adb`. Иконка в трее отр
 для Linux/macOS-бэкендов трея) и продублированы таблицей в `README.md`.
 Файла `pyproject.toml` нет. Не добавляйте новые файлы зависимостей без
 необходимости; если меняете пакеты — обновите `requirements.txt` и README.
+Для сборки бинарника есть отдельный `requirements-build.txt` (`pyinstaller`);
+его не нужно ставить для обычного запуска из исходников.
 
-## Запуск и проверка
+## Запуск, проверка и сборка
 
 ```bash
 source .venv/bin/activate
@@ -45,6 +47,23 @@ python -m py_compile main.py        # синтаксис
 python main.py                      # ручной запуск, иконка в трее
 adb devices                         # должно быть хотя бы одно устройство в состоянии device
 ```
+
+Сборка бинарника (PyInstaller, только на целевой платформе — Linux или
+macOS; кросс-компиляции нет):
+
+```bash
+pip install -r requirements-build.txt
+python build.py                     # dist/android-proxy-tray-<os>-<arch>
+python build.py --onedir --windowed # каталог / .app на macOS
+```
+
+`build.py` передаёт PyInstaller `--add-data icons:icons`, поэтому SVG
+иконки попадают в бандл. Не удаляйте эту опцию: без неё приложение
+уйдёт на запасную отрисовку иконки через Pillow.
+
+`--windowed` на macOS создаёт `.app`; скрипт выставляет в его
+`Info.plist` `LSUIElement = True` (иконка только в строке меню, без Dock)
+и переподписывает бандл ad-hoc — правка plist ломает исходную подпись.
 
 Для GUI-проверок нужны реальные `adb`, бэкенд трея (AppIndicator на
 Linux, Cocoa на macOS) и настроенная графическая сессия — в headless- или
