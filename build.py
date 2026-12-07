@@ -32,6 +32,7 @@ import argparse
 import os
 import platform
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -41,6 +42,10 @@ DIST_DIR = ROOT / "dist"
 BUILD_DIR = ROOT / "build"
 MAIN = ROOT / "main.py"
 ICONS = ROOT / "icons"
+
+# Размеры, которые iconutil ждёт в .iconset (логический размер, масштаб).
+ICNS_SIZES = ((16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2),
+              (256, 1), (256, 2), (512, 1), (512, 2))
 
 
 def fail(message: str) -> None:
@@ -117,6 +122,9 @@ def build(onedir: bool, windowed: bool, name: str) -> Path:
         args.append("--windowed")
         if sys.platform == "darwin":
             args += ["--osx-bundle-identifier", "com.local.android-proxy-tray"]
+            icns = make_macos_icns()
+            if icns is not None:
+                args += ["--icon", str(icns)]
 
     args.append(str(MAIN))
 
@@ -134,6 +142,44 @@ def build(onedir: bool, windowed: bool, name: str) -> Path:
     if not artifact.exists():
         fail(f"артефакт не найден: {artifact}")
     return artifact
+
+
+def make_macos_icns() -> Path | None:
+    """Сгенерировать .icns для .app из зелёной иконки icons/tray-on.svg."""
+    try:
+        import resvg_py
+    except ImportError:
+        print(
+            "[build] предупреждение: resvg-py не установлен, "
+            "у .app не будет иконки"
+        )
+        return None
+
+    iconset = BUILD_DIR / "app.iconset"
+    try:
+        if iconset.exists():
+            shutil.rmtree(iconset)
+        iconset.mkdir(parents=True)
+        for size, scale in ICNS_SIZES:
+            pixels = size * scale
+            suffix = f"{size}x{size}" + ("@2x" if scale == 2 else "")
+            png = resvg_py.svg_to_bytes(
+                svg_path=str(ICONS / "tray-on.svg"),
+                width=pixels,
+                height=pixels,
+                skip_system_fonts=True,
+            )
+            (iconset / f"icon_{suffix}.png").write_bytes(png)
+        icns = BUILD_DIR / "android-proxy-tray.icns"
+        subprocess.run(
+            ["iconutil", "-c", "icns", str(iconset), "-o", str(icns)],
+            check=True,
+            capture_output=True,
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"[build] предупреждение: не удалось создать .icns: {exc}")
+        return None
+    return icns
 
 
 def make_background_app(app: Path) -> None:

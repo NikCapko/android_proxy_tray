@@ -62,8 +62,10 @@ python build.py --onedir --windowed # каталог / .app на macOS
 уйдёт на запасную отрисовку иконки через Pillow.
 
 `--windowed` на macOS создаёт `.app`; скрипт выставляет в его
-`Info.plist` `LSUIElement = True` (иконка только в строке меню, без Dock)
-и переподписывает бандл ad-hoc — правка plist ломает исходную подпись.
+`Info.plist` `LSUIElement = True` (иконка только в строке меню, без Dock),
+генерирует `.icns` приложения из `icons/tray-on.svg` (зелёная иконка)
+через `iconutil` и переподписывает бандл ad-hoc — правка plist ломает
+исходную подпись.
 
 Для GUI-проверок нужны реальные `adb`, бэкенд трея (AppIndicator на
 Linux, Cocoa на macOS) и настроенная графическая сессия — в headless- или

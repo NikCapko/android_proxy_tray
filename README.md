@@ -309,9 +309,11 @@ open dist/android-proxy-tray-macos-arm64.app   # или двойной клик 
 
 В `Info.plist` бандла скрипт выставляет `LSUIElement = True`, поэтому
 приложение живёт только в строке меню и не показывает иконку в Dock.
-Бандл подписывается ad-hoc (без сертификата); при переносе на другой Mac
-Gatekeeper может попросить открыть его через контекстное меню →
-**«Открыть»**, либо:
+Иконка самого `.app` (Finder, «Программы», окно выбора файлов) берётся
+из зелёной `icons/tray-on.svg`: скрипт генерирует из неё `.icns` через
+`iconutil`. Бандл подписывается ad-hoc (без сертификата); при переносе
+на другой Mac Gatekeeper может попросить открыть его через контекстное
+меню → **«Открыть»**, либо:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/android-proxy-tray-macos-arm64.app
@@ -326,7 +328,7 @@ xattr -dr com.apple.quarantine /Applications/android-proxy-tray-macos-arm64.app
 Type=Application
 Name=Android Proxy Tray
 Exec=/полный/путь/android-proxy-tray-linux-x86_64
-Icon=/полный/путь/icons/tray-off.svg
+Icon=/полный/путь/icons/tray-on.svg
 Terminal=false
 Categories=Utility;
 ```
