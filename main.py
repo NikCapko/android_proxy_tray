@@ -207,6 +207,71 @@ def resolve_adb_bin(bin_name: str) -> str:
     return bin_name
 
 
+LOG_MAX_BYTES = 5 * 1024 * 1024
+
+
+def log_path() -> Path:
+    """Путь к файлу логов приложения."""
+    if IS_MACOS:
+        return Path.home() / "Library" / "Logs" / "android-proxy-tray.log"
+    state = os.environ.get("XDG_STATE_HOME")
+    base = Path(state) if state else Path.home() / ".local" / "state"
+    return base / "android-proxy-tray" / "android-proxy-tray.log"
+
+
+class _Tee:
+    """Дублировать вывод в консоль и в файл лога."""
+
+    def __init__(self, stream, log_file):
+        self._stream = stream
+        self._log_file = log_file
+
+    def write(self, text):
+        if self._stream is not None:
+            try:
+                self._stream.write(text)
+            except (OSError, ValueError):
+                pass
+        self._log_file.write(text)
+        return len(text)
+
+    def flush(self):
+        if self._stream is not None:
+            try:
+                self._stream.flush()
+            except (OSError, ValueError):
+                pass
+        self._log_file.flush()
+
+    def isatty(self):
+        return bool(self._stream is not None and self._stream.isatty())
+
+    def __getattr__(self, name):
+        if self._stream is None:
+            raise AttributeError(name)
+        return getattr(self._stream, name)
+
+
+def setup_file_logging() -> None:
+    """Дублировать stdout/stderr в файл: у windowed-.app нет консоли."""
+    path = log_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+            rotated = path.with_name(path.name + ".1")
+            rotated.unlink(missing_ok=True)
+            path.rename(rotated)
+        log_file = path.open("a", encoding="utf-8", buffering=1)
+    except OSError as exc:
+        if sys.stderr is not None:
+            print(f"[log] не удалось открыть {path}: {exc}")
+        return
+    sys.stdout = _Tee(sys.stdout, log_file)
+    sys.stderr = _Tee(sys.stderr, log_file)
+    print(f"[log] пишу в {path}")
+
+
+setup_file_logging()
 CFG = load_config()
 PROXY_ADDRESS = CFG["proxy"]["address"]
 PROXY_LAUNCHER = normalize_launcher_path(CFG["proxy"].get("launcher", ""))

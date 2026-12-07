@@ -53,19 +53,23 @@ macOS; кросс-компиляции нет):
 
 ```bash
 pip install -r requirements-build.txt
-python build.py                     # dist/android-proxy-tray-<os>-<arch>
-python build.py --onedir --windowed # каталог / .app на macOS
+python build.py           # macOS: .app без терминала; Linux: бинарник
+python build.py --console # консольный бинарник (для отладки)
+python build.py --onedir  # каталог вместо одного файла
 ```
 
 `build.py` передаёт PyInstaller `--add-data icons:icons`, поэтому SVG
 иконки попадают в бандл. Не удаляйте эту опцию: без неё приложение
 уйдёт на запасную отрисовку иконки через Pillow.
 
-`--windowed` на macOS создаёт `.app`; скрипт выставляет в его
-`Info.plist` `LSUIElement = True` (иконка только в строке меню, без Dock),
-генерирует `.icns` приложения из `icons/tray-on.svg` (зелёная иконка)
-через `iconutil` и переподписывает бандл ad-hoc — правка plist ломает
-исходную подпись.
+На macOS `--windowed` (поведение по умолчанию) создаёт `.app`; скрипт
+выставляет в его `Info.plist` `LSUIElement = True` (иконка только в
+строке меню, без Dock), генерирует `.icns` приложения из
+`icons/tray-on.svg` (зелёная иконка) через `iconutil` и переподписывает
+бандл ad-hoc — правка plist ломает исходную подпись. Голый бинарник,
+который PyInstaller кладёт рядом, скрипт удаляет, чтобы в `dist/`
+остался только `.app`. Для отладочного запуска из терминала есть
+`--console`.
 
 Для GUI-проверок нужны реальные `adb`, бэкенд трея (AppIndicator на
 Linux, Cocoa на macOS) и настроенная графическая сессия — в headless- или
@@ -93,7 +97,9 @@ Python 3.11+ из Homebrew (системный `/usr/bin/python3` — 3.9).
 5. Функции-помощники: `resolve_adb_bin()`, `adb_cmd()`, `list_devices()`,
    `get_proxy_state()`, `set_proxy()`, `call_on_main_thread()`, а также
    macOS-хелперы `is_macos_app()`, `macos_app_running()`,
-   `macos_app_bundle_id()`.
+   `macos_app_bundle_id()`. Логи: `log_path()`, класс `_Tee` и
+   `setup_file_logging()`; вызов стоит до `CFG = load_config()`, чтобы
+   все дальнейшие `print()` попали в файл.
 6. Диалоги и внешние процессы: `ask_proxy_address()`, `ask_file_path()`
    (на Linux — tkinter, на macOS — `osascript`/AppleScript),
    `open_in_editor()`.
@@ -172,8 +178,13 @@ Python 3.11+ из Homebrew (системный `/usr/bin/python3` — 3.9).
   двойные кавычки, f-строки.
 - Логи — только `print()` с тегом в квадратных скобках в начале:
   `[config]`, `[adb error]`, `[error]`, `[ui]`, `[launcher]`,
-  `[poll error]`. Логи идут в stdout/stderr (systemd/journald на Linux,
-  лог-файл launchd на macOS).
+  `[poll error]`. `setup_file_logging()` подменяет `sys.stdout`/
+  `sys.stderr` на `_Tee` и дублирует всё в файл:
+  `~/Library/Logs/android-proxy-tray.log` на macOS,
+  `$XDG_STATE_HOME/android-proxy-tray/android-proxy-tray.log`
+  (по умолчанию `~/.local/state/...`) на Linux. Это нужно, потому что
+  у windowed-`.app` нет консоли. При размере > 5 МиБ файл
+  переименовывается в `...log.1`.
 - Ошибки внешних вызовов обрабатываются локально (`try/except` с
   печатью причины); приложение не должно падать из-за `adb`, редактора
   или лаунчера.

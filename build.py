@@ -7,10 +7,10 @@ PyInstaller не умеет кросс-компиляцию: на Linux полу
 
 Примеры:
 
-    python build.py                  # dist/android-proxy-tray-<os>-<arch>
+    python build.py                  # macOS: .app без терминала; Linux: бинарник
+    python build.py --console        # консольный бинарник (отладка)
     python build.py --onedir         # каталог вместо одного файла
     python build.py --name mytray    # своё имя артефакта
-    python build.py --windowed       # без консоли (на macOS — .app)
 """
 
 # Copyright (C) 2026 NikCapko
@@ -90,6 +90,18 @@ def check_environment() -> None:
 
 def build(onedir: bool, windowed: bool, name: str) -> Path:
     """Запустить PyInstaller и вернуть путь к артефакту."""
+    # Убрать артефакт другого типа с тем же именем: PyInstaller с --noconfirm
+    # перезаписывает только свой (файл или .app), второй остался бы лежать.
+    plain_artifact = DIST_DIR / name
+    app_artifact = DIST_DIR / f"{name}.app"
+    if windowed and sys.platform == "darwin":
+        if plain_artifact.is_file():
+            plain_artifact.unlink()
+        elif plain_artifact.is_dir():
+            shutil.rmtree(plain_artifact)
+    elif app_artifact.is_dir():
+        shutil.rmtree(app_artifact)
+
     args = [
         sys.executable,
         "-m",
@@ -137,6 +149,12 @@ def build(onedir: bool, windowed: bool, name: str) -> Path:
 
     artifact = DIST_DIR / name
     if windowed and sys.platform == "darwin":
+        # PyInstaller кладёт рядом и голый windowed-бинарник; для запуска
+        # двойным кликом он не нужен, оставляем только .app.
+        if artifact.is_file():
+            artifact.unlink()
+        elif artifact.is_dir():
+            shutil.rmtree(artifact)
         artifact = DIST_DIR / f"{name}.app"
         make_background_app(artifact)
     if not artifact.exists():
@@ -223,10 +241,16 @@ def main() -> None:
         action="store_true",
         help="собрать каталог с файлами вместо одного исполняемого файла",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--windowed",
         action="store_true",
-        help="без консольного окна; на macOS даёт .app-бандл",
+        help="собрать без консоли; на macOS — .app-бандл (по умолчанию)",
+    )
+    mode.add_argument(
+        "--console",
+        action="store_true",
+        help="собрать консольный бинарник (для отладки через терминал)",
     )
     parser.add_argument(
         "--name",
@@ -235,8 +259,10 @@ def main() -> None:
     opts = parser.parse_args()
 
     check_environment()
+    # На macOS по умолчанию собираем .app: двойной клик не открывает Terminal.
+    windowed = opts.windowed or (sys.platform == "darwin" and not opts.console)
     name = opts.name or f"android-proxy-tray-{os_tag()}-{arch_tag()}"
-    artifact = build(opts.onedir, opts.windowed, name)
+    artifact = build(opts.onedir, windowed, name)
     print(f"[build] готово: {artifact} ({describe(artifact)})")
     if artifact.is_file():
         print(f"[build] запуск: ./{artifact.relative_to(ROOT)}")

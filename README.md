@@ -272,11 +272,12 @@ pip install -r requirements-build.txt
 python build.py
 ```
 
-Результат — один исполняемый файл в `dist/`:
+Результат в `dist/`: на macOS по умолчанию — `.app` без консоли, на
+Linux — исполняемый файл:
 
 ```
+dist/android-proxy-tray-macos-arm64.app
 dist/android-proxy-tray-linux-x86_64
-dist/android-proxy-tray-macos-arm64
 ```
 
 SVG-иконки из `icons/` и `resvg-py` упаковываются внутрь, поэтому готовый
@@ -285,13 +286,18 @@ SVG-иконки из `icons/` и `resvg-py` упаковываются внут
 | Опция        | Что делает                                                   |
 |--------------|--------------------------------------------------------------|
 | `--onedir`   | каталог с файлами вместо одного файла (быстрее стартует)     |
-| `--windowed` | без консоли; на macOS даёт `.app`-бандл                      |
+| `--windowed` | без консоли, на macOS — `.app` (поведение по умолчанию)      |
+| `--console`  | консольный бинарник — для отладки запуском из терминала      |
 | `--name ИМЯ` | своё имя артефакта вместо `android-proxy-tray-<os>-<arch>`   |
 
 Запуск собранного файла:
 
 ```bash
-./dist/android-proxy-tray-macos-arm64
+# macOS
+open dist/android-proxy-tray-macos-arm64.app
+
+# Linux
+./dist/android-proxy-tray-linux-x86_64
 ```
 
 > На Linux на целевой машине по-прежнему нужны системные GTK/AppIndicator
@@ -299,14 +305,17 @@ SVG-иконки из `icons/` и `resvg-py` упаковываются внут
 
 ### Запуск без терминала
 
-**macOS.** Обычная сборка — консольный бинарник, поэтому при двойном
-клике в Finder откроется Terminal. Чтобы запускать приложение из Finder
-или Dock без терминала, соберите `.app`:
+**macOS.** `python build.py` по умолчанию собирает `.app`, поэтому
+приложение запускается двойным кликом в Finder без терминала:
 
 ```bash
-python build.py --windowed
+pip install -r requirements-build.txt
+python build.py
 open dist/android-proxy-tray-macos-arm64.app   # или двойной клик в Finder
 ```
+
+Консольная сборка осталась для отладки: `python build.py --console`
+печатает логи в stdout и открывает Terminal при двойном клике.
 
 В `Info.plist` бандла скрипт выставляет `LSUIElement = True`, поэтому
 приложение живёт только в строке меню и не показывает иконку в Dock.
@@ -319,6 +328,16 @@ open dist/android-proxy-tray-macos-arm64.app   # или двойной клик 
 ```bash
 xattr -dr com.apple.quarantine /Applications/android-proxy-tray-macos-arm64.app
 ```
+
+**Логи.** У `.app` нет консоли, поэтому все сообщения `print()`
+дублируются в файл:
+
+- macOS — `~/Library/Logs/android-proxy-tray.log`;
+- Linux — `$XDG_STATE_HOME/android-proxy-tray/android-proxy-tray.log`
+  (по умолчанию `~/.local/state/...`).
+
+При размере больше 5 МиБ файл переименовывается в `...log.1`, старый
+`.1` удаляется. Из терминала сообщения видны как обычно.
 
 **Linux.** Собранный файл не требует терминала: запускайте его из
 файлового менеджера или добавьте ярлык
