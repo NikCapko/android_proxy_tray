@@ -90,7 +90,7 @@ Python 3.11+ из Homebrew (системный `/usr/bin/python3` — 3.9).
    `ensure_config_file()`. Путь —
    `$XDG_CONFIG_HOME/android-proxy-tray/config.toml` (по умолчанию
    `~/.config/...`; на macOS путь тот же).
-5. Функции-помощники: `adb_cmd()`, `list_devices()`,
+5. Функции-помощники: `resolve_adb_bin()`, `adb_cmd()`, `list_devices()`,
    `get_proxy_state()`, `set_proxy()`, `call_on_main_thread()`, а также
    macOS-хелперы `is_macos_app()`, `macos_app_running()`,
    `macos_app_bundle_id()`.
@@ -136,6 +136,13 @@ Python 3.11+ из Homebrew (системный `/usr/bin/python3` — 3.9).
 - `adb_cmd()` возвращает `None` при ошибке, вызывает `print` с префиксом
   `[adb error]`/`[error]` и никогда не бросает исключений. Ошибки не
   пробрасываются в UI.
+- `resolve_adb_bin()` разворачивает имя `adb` из конфига в полный путь:
+  `PATH` → `ANDROID_HOME`/`ANDROID_SDK_ROOT` → `/opt/homebrew/bin`,
+  `/usr/local/bin` → `~/Library/Android/sdk/platform-tools` и
+  `~/Android/Sdk/platform-tools`. Это нужно, потому что при запуске из
+  Finder/`.app` и из launchd у процесса урезанный `PATH`. Вызывается при
+  инициализации `ADB_BIN` и в `_on_reload_config`; в конфиг развёрнутый
+  путь не пишется.
 - `set_proxy()` всегда передаёт `-s <serial>`; только `adb devices`
   вызывается без серийника.
 - Состояния «выключено»: `null`, `:0`, `0.0.0.0:0`, пустая строка.

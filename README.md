@@ -71,8 +71,9 @@ brew install android-platform-tools python@3.13
 ```
 
 > `adb` из Homebrew находится в `/opt/homebrew/bin/adb` (Apple Silicon)
-> или `/usr/local/bin/adb` (Intel). При автозапуске через `launchd`
-> переменная `PATH` урезана — укажите абсолютный путь в `[adb] bin`.
+> или `/usr/local/bin/adb` (Intel). Приложение умеет само находить `adb`
+> в этих каталогах, даже если `PATH` урезан (Finder, `.app`, launchd).
+> Нестандартный путь можно задать в `[adb] bin`.
 
 ## Установка
 
@@ -181,7 +182,7 @@ poll_interval = 3
 | `proxy`| `launcher`      | `""`                    | Путь к скрипту/программе прокси; `""` = выключено |
 | `proxy`| `launcher_args` | `[]`                    | Аргументы командной строки для лаунчера         |
 | `proxy`| `launcher_cwd`  | `""`                    | Рабочий каталог лаунчера; `""` = текущий        |
-| `adb`  | `bin`           | `adb`                   | Путь к `adb`                                    |
+| `adb`  | `bin`           | `adb`                   | Имя команды или полный путь к `adb`             |
 | `adb`  | `timeout`       | `8`                     | Таймаут adb-команды, сек                        |
 | `ui`   | `poll_interval` | `3`                     | Интервал опроса, сек                            |
 
@@ -666,13 +667,21 @@ pip install tomli-w
 - `launcher*` применяются к **следующему** запуску лаунчера; текущий процесс
   не перезапускается.
 
-### macOS: `adb: command not found` при автозапуске
+### macOS: `adb: command not found` при запуске из Finder/.app или launchd
 
-`launchd` не читает `~/.zshrc` и использует урезанный `PATH`. Решения:
+Finder и `launchd` не читают `~/.zshrc` и дают процессу урезанный `PATH`,
+поэтому `adb` из Homebrew может не найтись. Приложение ищет его само:
+`PATH` → `ANDROID_HOME` / `ANDROID_SDK_ROOT` → `/opt/homebrew/bin`,
+`/usr/local/bin` → `~/Library/Android/sdk/platform-tools`.
 
-- прописать абсолютный путь: `[adb] bin = "/opt/homebrew/bin/adb"`;
-- либо добавить каталог с `adb` в `EnvironmentVariables → PATH` в plist;
-- после правки перезагрузить агент (`launchctl bootout` + `bootstrap`).
+Если `adb` лежит в другом месте, пропишите абсолютный путь в конфиге:
+
+```toml
+[adb]
+bin = "/opt/homebrew/bin/adb"
+```
+
+Затем перезапустите приложение или выберите «Перечитать конфиг».
 
 ### macOS: используются не те Python/пакеты
 

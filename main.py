@@ -175,12 +175,44 @@ def normalize_launcher_path(path: str) -> str:
     return value
 
 
+def resolve_adb_bin(bin_name: str) -> str:
+    """Развернуть имя adb в полный путь, если возможно.
+
+    У приложений, запущенных из Finder/.app (а также из launchd), на macOS
+    урезанный PATH без /opt/homebrew/bin и /usr/local/bin, поэтому ищем
+    adb ещё в типовых местах Homebrew и Android SDK.
+    """
+    if not bin_name or os.sep in bin_name:
+        return bin_name
+    found = shutil.which(bin_name)
+    if found:
+        return found
+
+    candidates = []
+    for env_name in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        root = os.environ.get(env_name)
+        if root:
+            candidates.append(Path(root) / "platform-tools" / bin_name)
+    home = Path.home()
+    candidates += [
+        Path("/opt/homebrew/bin") / bin_name,
+        Path("/usr/local/bin") / bin_name,
+        home / "Library" / "Android" / "sdk" / "platform-tools" / bin_name,
+        home / "Android" / "Sdk" / "platform-tools" / bin_name,
+    ]
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            print(f"[adb] использую {candidate}")
+            return str(candidate)
+    return bin_name
+
+
 CFG = load_config()
 PROXY_ADDRESS = CFG["proxy"]["address"]
 PROXY_LAUNCHER = normalize_launcher_path(CFG["proxy"].get("launcher", ""))
 LAUNCHER_ARGS = list(CFG["proxy"].get("launcher_args", []))
 LAUNCHER_CWD = CFG["proxy"].get("launcher_cwd", "") or None
-ADB_BIN = CFG["adb"]["bin"]
+ADB_BIN = resolve_adb_bin(CFG["adb"]["bin"])
 ADB_TIMEOUT = int(CFG["adb"]["timeout"])
 POLL_INTERVAL = int(CFG["ui"]["poll_interval"])
 # ===============================
@@ -984,7 +1016,7 @@ class ProxyTrayApp:
         )
         LAUNCHER_ARGS  = list(new_cfg["proxy"].get("launcher_args", []))
         LAUNCHER_CWD   = new_cfg["proxy"].get("launcher_cwd", "") or None
-        ADB_BIN        = new_cfg["adb"]["bin"]
+        ADB_BIN        = resolve_adb_bin(new_cfg["adb"]["bin"])
         ADB_TIMEOUT    = int(new_cfg["adb"]["timeout"])
         POLL_INTERVAL  = int(new_cfg["ui"]["poll_interval"])
         # заменяем глобальный CFG, чтобы последующие save_config писали поверх
