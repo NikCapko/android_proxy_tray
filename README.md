@@ -103,20 +103,13 @@ python3.13 -m venv .venv
 source .venv/bin/activate
 ```
 
-Установите Python-зависимости.
-
-**Linux:**
-
-```bash
-pip install --upgrade pip
-pip install pystray pillow PyGObject tomli-w
-```
-
-**macOS:**
+Установите Python-зависимости из `requirements.txt`. Маркеры `sys_platform`
+внутри файла сами выбирают платформенный бэкенд трея, поэтому команда
+одинакова для Linux и macOS:
 
 ```bash
 pip install --upgrade pip
-pip install pystray pillow tomli-w pyobjc-framework-Cocoa
+pip install -r requirements.txt
 ```
 
 | Пакет       | Зачем                                                       |
@@ -140,7 +133,7 @@ pip install pystray pillow tomli-w pyobjc-framework-Cocoa
 > rm -rf .venv
 > python -m venv .venv --system-site-packages
 > source .venv/bin/activate
-> pip install pystray pillow tomli-w
+> pip install -r requirements.txt
 > ```
 > (тогда `python-gobject` из `pacman` будет виден внутри `venv`).
 
@@ -620,6 +613,7 @@ pip install tomli-w
 ```
 android-proxy-tray/
 ├── main.py          # всё приложение
+├── requirements.txt # Python-зависимости для pip
 ├── README.md
 ├── LICENSE          # GPL-3.0
 ├── .gitignore       # .venv/, __pycache__/, *.pyc

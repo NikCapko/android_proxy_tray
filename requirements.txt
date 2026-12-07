@@ -1,0 +1,16 @@
+# Python-зависимости android-proxy-tray.
+# Установка: pip install -r requirements.txt
+#
+# Пакеты бэкенда трея различаются по платформам, поэтому выбраны
+# маркерами sys_platform: на Linux/ macOS ставится только нужный.
+
+pystray>=0.19.5
+pillow>=10.0
+tomli-w>=1.0
+
+# Linux: бэкенд AppIndicator (модуль gi). Сборка требует системных
+# пакетов GTK/gobject-introspection — см. README, раздел «Установка».
+PyGObject>=3.46; sys_platform == "linux"
+
+# macOS: бэкенд darwin для pystray (модуль AppKit).
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
