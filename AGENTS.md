@@ -17,10 +17,10 @@ Android-устройствах через `adb`. Иконка в трее отр
 
 - Python 3.11+ (используются `tomllib`, синтаксис `bool | None`,
   `str | None`).
-- Зависимости: `pystray`, `Pillow`, `PyGObject` (модуль `gi`, бэкенд
-  AppIndicator, **только Linux**), `pyobjc-framework-Cocoa` (бэкенд
-  `darwin`, **только macOS**), `tomli-w` (запись TOML; чтение работает
-  без него).
+- Зависимости: `pystray`, `Pillow`, `resvg-py` (растеризация SVG-иконок),
+  `PyGObject` (модуль `gi`, бэкенд AppIndicator, **только Linux**),
+  `pyobjc-framework-Cocoa` (бэкенд `darwin`, **только macOS**), `tomli-w`
+  (запись TOML; чтение работает без него).
 - Системные пакеты: Linux — `android-tools` (adb), `gtk3`,
   `libappindicator-gtk3`, `tk` (диалоги tkinter). macOS —
   `android-platform-tools` и Python 3.11+ из Homebrew; диалоги
@@ -76,8 +76,10 @@ Python 3.11+ из Homebrew (системный `/usr/bin/python3` — 3.9).
 6. Диалоги и внешние процессы: `ask_proxy_address()`, `ask_file_path()`
    (на Linux — tkinter, на macOS — `osascript`/AppleScript),
    `open_in_editor()`.
-7. `make_icon(enabled, template=False)` — иконка рисуется через Pillow;
-   `template=True` для macOS (монохромная, состояние — формой).
+7. `make_icon(enabled)` — растеризует SVG из `icons/` через `resvg-py`
+   (результат кэшируется); если модуля или файла нет, запасной вариант
+   рисуется через Pillow. Иконка одинаковая на Linux и macOS: зелёный
+   круг — ВКЛ, серый — ВЫКЛ.
 8. Класс `ProxyTrayApp` — состояние, меню, действия, лаунчер, цикл опроса.
 9. Точка входа `if __name__ == "__main__": ProxyTrayApp().run()`.
 
@@ -103,9 +105,10 @@ Python 3.11+ из Homebrew (системный `/usr/bin/python3` — 3.9).
   секунд и останавливается через `self._stop` (`threading.Event`).
   Обновление UI из потока идёт через `call_on_main_thread()`: на macOS
   AppKit можно трогать только из главного потока.
-- На macOS иконка — template-изображение (цвет игнорируется), поэтому
-  `make_icon(..., template=True)` кодирует состояние формой. Не убирайте
-  `template=IS_MACOS` в `__init__` и `_refresh_ui`.
+- Иконка цветная на обеих платформах: бэкенд `darwin` в `pystray`
+  вставляет PNG как есть и **не** делает его template-изображением.
+  Не переводите иконку в монохром/template — тогда состояния не будут
+  различаться цветом.
 - Поток опроса запускается из `_setup()`, который передаётся в
   `icon.run(setup=...)`: setup вызывается после готовности цикла событий
   и сам выставляет `icon.visible = True`.

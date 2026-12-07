@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import io
 import os
 import re
 import shutil
@@ -538,30 +539,56 @@ def open_in_editor(path: Path) -> bool:
 
 
 # ---------- Иконка ----------
-def make_icon(enabled: bool, template: bool = False) -> Image.Image:
+ICONS_DIR = Path(__file__).resolve().parent / "icons"
+_ICON_CACHE: dict[bool, Image.Image] = {}
+
+
+def _icon_svg_name(enabled: bool) -> str:
+    """Имя SVG-файла с иконкой для текущего состояния."""
+    return "tray-on.svg" if enabled else "tray-off.svg"
+
+
+def _render_svg_icon(name: str) -> Image.Image | None:
+    """Растеризовать SVG-иконку через resvg-py; None при ошибке."""
+    try:
+        import resvg_py
+    except ImportError:
+        print("[ui] resvg-py не установлен, рисую иконку встроенно")
+        return None
+    try:
+        png = resvg_py.svg_to_bytes(
+            svg_path=str(ICONS_DIR / name),
+            skip_system_fonts=True,
+        )
+        with Image.open(io.BytesIO(png)) as img:
+            return img.convert("RGBA")
+    except Exception as exc:
+        print(f"[ui] ошибка отрисовки {name}: {exc}")
+        return None
+
+
+def _draw_icon(enabled: bool) -> Image.Image:
+    """Запасная отрисовка иконки через Pillow, если SVG недоступен."""
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-
-    if template:
-        # macOS всегда рисует иконку в меню-баре как template-изображение:
-        # цвет игнорируется, используется только альфа-канал. Поэтому
-        # состояние кодируем формой: залитый круг — ВКЛ, контур — ВЫКЛ.
-        if enabled:
-            draw.ellipse((4, 4, size - 4, size - 4), fill=(255, 255, 255, 255))
-        else:
-            draw.ellipse(
-                (4, 4, size - 4, size - 4),
-                outline=(255, 255, 255, 255),
-                width=6,
-            )
-        return img
 
     color = (60, 180, 90, 255) if enabled else (150, 150, 150, 255)
     draw.ellipse((4, 4, size - 4, size - 4), fill=color)
     draw.line((24, 18, 24, 46), fill=(255, 255, 255, 255), width=6)
     draw.arc((24, 18, 46, 38), start=-90, end=90, fill=(255, 255, 255, 255), width=6)
     return img
+
+
+def make_icon(enabled: bool) -> Image.Image:
+    """Иконка из SVG (icons/*.svg) с запасной отрисовкой через Pillow."""
+    cached = _ICON_CACHE.get(enabled)
+    if cached is None:
+        cached = _render_svg_icon(_icon_svg_name(enabled))
+        if cached is None:
+            cached = _draw_icon(enabled)
+        _ICON_CACHE[enabled] = cached
+    return cached.copy()
 
 
 # ---------- Приложение ----------
@@ -582,7 +609,7 @@ class ProxyTrayApp:
 
         self.icon = pystray.Icon(
             "android_proxy",
-            icon=make_icon(False, template=IS_MACOS),
+            icon=make_icon(False),
             title="Android Proxy",
             menu=self._build_menu(),
         )
@@ -769,7 +796,7 @@ class ProxyTrayApp:
         key = (overall, states, PROXY_ADDRESS, PROXY_LAUNCHER, launcher_running)
         if key == self._ui_key:
             return
-        self.icon.icon = make_icon(overall, template=IS_MACOS)
+        self.icon.icon = make_icon(overall)
         self.icon.title = (
             f"Android Proxy: ВКЛ ({PROXY_ADDRESS})"
             if overall

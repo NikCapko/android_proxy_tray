@@ -8,6 +8,10 @@ pystray>=0.19.5
 pillow>=10.0
 tomli-w>=1.0
 
+# Иконки трея хранятся в SVG (icons/) и растеризуются resvg-py:
+# у пакета готовые колеса для Linux/macOS, системный cairo не нужен.
+resvg-py>=0.5
+
 # Linux: бэкенд AppIndicator (модуль gi). Сборка требует системных
 # пакетов GTK/gobject-introspection — см. README, раздел «Установка».
 PyGObject>=3.46; sys_platform == "linux"
