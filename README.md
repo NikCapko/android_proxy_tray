@@ -1,18 +1,19 @@
 # android-proxy-tray
 
-Трей-приложение для Linux (Arch Linux), которое управляет HTTP-прокси
+Трей-приложение для Linux и macOS, которое управляет HTTP-прокси
 на подключённых Android-устройствах через `adb`.
 
-Иконка в системном трее показывает, включён ли прокси хотя бы на одном
-устройстве, а через контекстное меню можно включать/выключать прокси
-как на конкретном устройстве, так и на всех сразу. Адрес прокси
-хранится в конфиг-файле и меняется прямо из трея.
+Иконка в системном трее (на macOS — в строке меню) показывает, включён ли
+прокси хотя бы на одном устройстве, а через контекстное меню можно
+включать/выключать прокси как на конкретном устройстве, так и на всех
+сразу. Адрес прокси хранится в конфиг-файле и меняется прямо из трея.
 
 ## Возможности
 
 - 📡 Автоматическое обнаружение устройств через `adb devices`.
-- 🟢 Иконка зелёная, если прокси активен **хотя бы на одном** устройстве,
-  серая — если ни на одном.
+- 🟢 Иконка зелёная (Linux), если прокси активен **хотя бы на одном**
+  устройстве, серая — если ни на одном. На macOS иконка монохромная:
+  залитый круг — ВКЛ, контур — ВЫКЛ.
 - 🖱️ Управление из трея:
   - одно устройство → плоское меню «Включить / Выключить прокси»;
   - несколько устройств → подменю «Устройства» с отдельными пунктами
@@ -25,23 +26,30 @@
 - ➕ Пункт «Обновить список устройств» — на случай подключения/отключения
   телефона без перезапуска приложения.
 - ▶️ Запуск/остановка внешнего скрипта прокси (mitmproxy, squid, ssh -D и т.п.)
-  из трея; путь к скрипту задаётся в конфиге или через меню.
+  из трея; путь к скрипту задаётся в конфиге или через меню. На macOS можно
+  выбрать и `.app`-бандл (например, Charles.app).
 - 🌐 Кнопка «Подставить IP компьютера» в диалоге адреса прокси.
 - 📝 Пункт «Открыть конфиг» — открывает `config.toml` в `$VISUAL` / `$EDITOR`
-  (или `xdg-open` как фолбэк). Если файла нет — он создаётся.
+  (или `xdg-open` / `open -t` как фолбэк). Если файла нет — он создаётся.
 - 🔁 Пункт «Перечитать конфиг» — применяет правки из файла без перезапуска.
+- 🍎 **macOS:** иконка в строке меню, нативные диалоги через AppleScript
+  (`osascript`). Иконка монохромная (template): залитый круг — прокси
+  включён, контур — выключен.
 
 ## Требования
 
-- **Arch Linux** (или другой дистрибутив с GTK/AppIndicator).
-- **Python 3.11+** (используется встроенный `tomllib` и синтаксис `bool | None`).
-- **ADB** из пакета `android-tools`.
-- **AppIndicator** и **PyGObject** — для отображения иконки в трее.
-- **tk** — для диалога ввода адреса прокси.
-- Настроенный ADB: включённая USB-отладка на телефоне и авторизация
-  компьютера (`adb devices` показывает `device`, а не `unauthorized`).
+Общее для обеих платформ:
 
-### Системные пакеты
+- **Python 3.11+** (используется встроенный `tomllib` и синтаксис `bool | None`).
+- **ADB** (`adb`) и настроенная отладка: включённая USB-отладка на телефоне
+  и авторизация компьютера (`adb devices` показывает `device`, а не
+  `unauthorized`).
+
+### Linux
+
+- Дистрибутив с GTK/AppIndicator (проверено на Arch Linux).
+- **AppIndicator** и **PyGObject** — для отображения иконки в трее.
+- **tk** — для диалогов ввода адреса и выбора файла.
 
 ```bash
 sudo pacman -S android-tools python-gobject gtk3 libappindicator-gtk3 tk
@@ -52,6 +60,21 @@ sudo pacman -S android-tools python-gobject gtk3 libappindicator-gtk3 tk
 > (AUR: `gnome-shell-extension-appindicator`).
 >
 > **KDE / XFCE / Cinnamon / MATE:** работают «из коробки».
+
+### macOS
+
+- macOS с Python 3.11+ из Homebrew: системный `/usr/bin/python3` слишком
+  старый (3.9).
+- **PyObjC** (`pyobjc-framework-Cocoa`) — бэкенд `darwin` для `pystray`.
+- `tkinter` не нужен: диалоги реализованы через `osascript` (AppleScript).
+
+```bash
+brew install android-platform-tools python@3.13
+```
+
+> `adb` из Homebrew находится в `/opt/homebrew/bin/adb` (Apple Silicon)
+> или `/usr/local/bin/adb` (Intel). При автозапуске через `launchd`
+> переменная `PATH` урезана — укажите абсолютный путь в `[adb] bin`.
 
 ## Установка
 
@@ -68,30 +91,47 @@ cd android-proxy-tray
 python -m venv .venv
 ```
 
+На macOS используйте Python из Homebrew (системный 3.9 не подойдёт):
+
+```bash
+python3.13 -m venv .venv
+```
+
 Активируйте окружение:
 
 ```bash
 source .venv/bin/activate
 ```
 
-Установите Python-зависимости:
+Установите Python-зависимости.
+
+**Linux:**
 
 ```bash
 pip install --upgrade pip
 pip install pystray pillow PyGObject tomli-w
 ```
 
+**macOS:**
+
+```bash
+pip install --upgrade pip
+pip install pystray pillow tomli-w pyobjc-framework-Cocoa
+```
+
 | Пакет       | Зачем                                                       |
 |-------------|-------------------------------------------------------------|
 | `pystray`   | иконка в трее и меню                                        |
 | `Pillow`    | отрисовка иконки                                            |
-| `PyGObject` | бэкенд AppIndicator (модуль `gi`)                           |
+| `PyGObject` | бэкенд AppIndicator; только Linux (модуль `gi`)             |
+| `pyobjc-framework-Cocoa` | бэкенд `darwin`; только macOS                   |
 | `tomli-w`   | **запись** конфига. Чтение работает и без него (`tomllib`) |
 
 > **Почему `PyGObject` ставится через pip, а не берётся из системы?**
 > В `venv` по умолчанию системные пакеты не видны, поэтому `import gi`
 > из `pystray` падает с `ModuleNotFoundError: No module named 'gi'`.
 > Установка `PyGObject` в само окружение решает проблему.
+> На macOS `PyGObject` не нужен.
 >
 > Если сборка `PyGObject` из исходников не устраивает — пересоздайте
 > окружение с доступом к системным пакетам:
@@ -112,17 +152,23 @@ pip install pystray pillow PyGObject tomli-w
 ~/.config/android-proxy-tray/config.toml
 ```
 
-(путь учитывает `$XDG_CONFIG_HOME`, если он задан).
+(путь одинаковый на Linux и macOS, учитывает `$XDG_CONFIG_HOME`,
+если он задан).
 
 **Файл создаётся автоматически** при первом запуске со значениями
 по умолчанию. Все поля опциональны: если чего-то не хватает, берётся
 значение из `DEFAULT_CONFIG` в `main.py`.
 
+Адрес прокси по умолчанию определяется при первом запуске: берётся
+IP-адрес этого компьютера в локальной сети и порт `8888`
+(например, `192.168.1.42:8888`). Если определить IP не удалось,
+используется `127.0.0.1:8888`.
+
 ### Пример
 
 ```toml
 [proxy]
-address = "192.168.0.209:8888"
+address = "192.168.1.42:8888"
 launcher = "/home/nikolay/bin/start-mitm.sh"
 launcher_args = ["--listen-port", "8888"]
 launcher_cwd = "/home/nikolay"
@@ -139,7 +185,7 @@ poll_interval = 3
 
 | Секция | Ключ            | По умолчанию            | Описание                                        |
 |--------|-----------------|-------------------------|-------------------------------------------------|
-| `proxy`| `address`       | `192.168.0.209:8888`    | Адрес HTTP-прокси в формате `host:port`         |
+| `proxy`| `address`       | IP компьютера + `:8888` | Адрес HTTP-прокси в формате `host:port`         |
 | `proxy`| `launcher`      | `""`                    | Путь к скрипту/программе прокси; `""` = выключено |
 | `proxy`| `launcher_args` | `[]`                    | Аргументы командной строки для лаунчера         |
 | `proxy`| `launcher_cwd`  | `""`                    | Рабочий каталог лаунчера; `""` = текущий        |
@@ -150,7 +196,9 @@ poll_interval = 3
 ### Смена адреса из трея
 
 В меню есть пункт **«Адрес прокси: …»** — по клику открывается диалог
-ввода (`tkinter`). После подтверждения:
+ввода (`tkinter` на Linux, нативный AppleScript-диалог на macOS).
+Кнопка «Подставить IP компьютера» на macOS переоткрывает диалог с уже
+подставленным адресом. После подтверждения:
 
 1. адрес применяется в памяти сразу;
 2. записывается в `config.toml` (если установлен `tomli-w`);
@@ -172,8 +220,9 @@ poll_interval = 3
 
 1. `$VISUAL` (например, `code --wait`, `nvim`);
 2. `$EDITOR` (например, `vim`, `nano`);
-3. `xdg-open` — системный ассоциатор файлов;
-4. `gio open` — фолбэк для минимальных окружений.
+3. macOS: `open -t` — открыть в редакторе по умолчанию;
+4. Linux: `xdg-open` — системный ассоциатор файлов;
+5. Linux: `gio open` — фолбэк для минимальных окружений.
 
 Редактор запускается отвязанно (`start_new_session=True`) и не блокирует трей.
 Если конфиг-файла нет — он создаётся из значений по умолчанию.
@@ -192,8 +241,13 @@ source .venv/bin/activate
 python main.py
 ```
 
-В трее появится иконка. Левый клик — меню, правый — тоже меню
-(поведение зависит от DE). Пункт **«Выход»** закрывает приложение.
+В трее (на macOS — в строке меню) появится иконка. Левый клик — меню,
+правый — тоже меню (поведение зависит от DE; на macOS меню открывается
+кликом по иконке). Пункт **«Выход»** закрывает приложение.
+
+> На macOS иконка отображается как template-изображение: цвет не важен,
+> поэтому состояние кодируется формой — залитый круг (ВКЛ) или контур
+> (ВЫКЛ). Точный статус также виден в меню и тултипе.
 
 ### Проверка перед запуском
 
@@ -224,7 +278,7 @@ R58M12345	device
 Включить прокси        (неактивно)
 Выключить прокси
 ─────────────
-Адрес прокси: 192.168.0.209:8888
+Адрес прокси: 192.168.1.42:8888
 Скрипт прокси: /home/nikolay/bin/start-mitm.sh
 Запустить прокси
 ─────────────
@@ -248,7 +302,7 @@ R58M12345	device
 Включить на всех
 Выключить на всех
 ─────────────
-Адрес прокси: 192.168.0.209:8888
+Адрес прокси: 192.168.1.42:8888
 Скрипт прокси: /home/nikolay/bin/start-mitm.sh
 Запустить прокси
 ─────────────
@@ -267,7 +321,7 @@ R58M12345	device
 ─────────────
 (нет устройств)
 ─────────────
-Адрес прокси: 192.168.0.209:8888
+Адрес прокси: 192.168.1.42:8888
 Скрипт прокси: /home/nikolay/bin/start-mitm.sh
 Запустить прокси
 ─────────────
@@ -282,10 +336,10 @@ R58M12345	device
 ### Диалог ввода адреса
 
 Пункт «Адрес прокси: …» открывает системный диалог (`tkinter`) с текущим
-значением. Введите `host:port` (например, `192.168.0.209:8888`) и
+значением. Введите `host:port` (например, `192.168.1.42:8888`) и
 подтвердите. Отмена — ничего не меняется.
 
-### Запуск прокси-скрипта
+### Запуск прокси-программы
 
 Пункт **«Запустить прокси»** запускает программу, указанную в
 `[proxy] launcher`, с аргументами из `launcher_args` и в каталоге
@@ -300,6 +354,14 @@ R58M12345	device
 Лаунчер запускается в отдельной сессии (`start_new_session=True`),
 поэтому переживает закрытие терминала, из которого стартовало приложение
 (но не закрытие самого приложения).
+
+**macOS и `.app`-бандлы:** в `launcher` можно указать приложение,
+например `/Applications/Charles.app`. Оно запускается через `open -a`,
+аргументы передаются после `--args`, `launcher_cwd` при этом не
+используется. Состояние определяется по процессу приложения, а
+«Остановить прокси» сначала пытается закрыть его штатно (AppleScript
+`quit`; macOS может один раз спросить разрешение на управление
+приложением), затем — `SIGTERM`/`SIGKILL`.
 
 ## Как это работает
 
@@ -322,7 +384,9 @@ adb -s <SERIAL> shell settings put global http_proxy :0
 Список устройств берётся из `adb devices` (только строки со статусом
 `device`, то есть авторизованные и подключённые).
 
-## Автозапуск (systemd --user)
+## Автозапуск
+
+### Linux (systemd --user)
 
 Создайте `~/.config/systemd/user/android-proxy-tray.service`:
 
@@ -357,37 +421,116 @@ systemctl --user enable --now android-proxy-tray.service
 journalctl --user -u android-proxy-tray -f
 ```
 
+### macOS (launchd)
+
+Создайте `~/Library/LaunchAgents/com.local.android-proxy-tray.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.local.android-proxy-tray</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/USER/Projects/android-proxy-tray/.venv/bin/python</string>
+        <string>/Users/USER/Projects/android-proxy-tray/main.py</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/Users/USER/Library/Logs/android-proxy-tray.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/USER/Library/Logs/android-proxy-tray.log</string>
+</dict>
+</plist>
+```
+
+> Замените `/Users/USER/...` на свои пути. В `PATH` должны быть каталоги
+> с `adb` и программами лаунчера: у `launchd` своё, урезанное окружение.
+> `ProgramArguments` указывает на Python **из venv**, иначе `pystray`
+> и `pyobjc` не найдутся.
+
+Загрузите агент (нужна графическая сессия, не SSH):
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.android-proxy-tray.plist
+launchctl kickstart -k gui/$(id -u)/com.local.android-proxy-tray
+```
+
+Логи:
+
+```bash
+tail -f ~/Library/Logs/android-proxy-tray.log
+```
+
+Выгрузить:
+
+```bash
+launchctl bootout gui/$(id -u)/com.local.android-proxy-tray
+```
+
 ## Устранение неполадок
 
-### `ImportError: this platform is not supported: No module named 'gi'`
+### `ImportError: this platform is not supported: No module named 'gi'` (Linux)
 
 `pystray` не видит PyGObject. Решения:
 
 1. Установить в venv: `pip install PyGObject`.
 2. Либо пересоздать venv с `--system-site-packages` (см. раздел «Установка»).
 
-### `UnicodeEncodeError: 'latin-1' codec can't encode characters...`
+### `ImportError: this platform is not supported: No module named 'AppKit'` (macOS)
+
+Не установлен PyObjC — он нужен бэкенду `darwin` для `pystray`:
+
+```bash
+source .venv/bin/activate
+pip install pyobjc-framework-Cocoa
+```
+
+### `UnicodeEncodeError: 'latin-1' codec can't encode characters...` (Linux)
 
 `pystray` выбрал XOrg-бэкенд, который не умеет в UTF-8 в заголовке окна.
-В `main.py` уже стоит `os.environ["PYSTRAY_BACKEND"] = "appindicator"` —
-убедитесь, что эта строка идёт **до** `import pystray` и что установлены
-`libappindicator-gtk3` + `PyGObject`.
+В `main.py` бэкенд выбирается по платформе (`appindicator` на Linux,
+`darwin` на macOS) — убедитесь, что эта логика идёт **до**
+`import pystray` и что установлены `libappindicator-gtk3` + `PyGObject`.
 
 ### Иконка не появляется в трее
 
 - **GNOME:** установите расширение AppIndicator.
-- Проверьте, что `libappindicator-gtk3` установлен.
+- Linux: проверьте, что `libappindicator-gtk3` установлен.
+- macOS: иконка находится в **строке меню** (справа), а не в Dock.
 - Запустите `python main.py` из терминала — в консоли будут ошибки.
+
+### macOS: иконка чёрно-белая
+
+Так и должно быть: macOS отображает иконки в строке меню как
+template-изображения и игнорирует цвет. Состояние кодируется формой:
+залитый круг — ВКЛ, контур — ВЫКЛ; кроме того, статус есть в меню
+(«Итого: …») и в тултипе.
 
 ### Диалог «Адрес прокси» не открывается
 
-`tkinter` не установлен. Поставьте пакет:
+**Linux:** `tkinter` не установлен. Поставьте пакет:
 
 ```bash
 sudo pacman -S tk
 ```
 
 В консоли при этом будет строка `[ui] tkinter не установлен (pacman -S tk)`.
+
+**macOS:** диалоги работают через `osascript` и не требуют `tkinter`.
+Если диалог не появляется, запустите `python main.py` из терминала —
+там будет строка `[ui] osascript: ...` с причиной.
 
 ### «Адрес изменён в памяти, но не сохранён на диск»
 
@@ -422,20 +565,32 @@ pip install tomli-w
 который выбирает IP по маршруту по умолчанию. Если у вас несколько
 сетевых интерфейсов (VPN, docker0, Wi-Fi + Ethernet) и нужный не
 является маршрутом по умолчанию — подставьте IP вручную.
-Узнать: `ip -4 addr show scope global`.
+Узнать: `ip -4 addr show scope global` (Linux) или
+`ifconfig | grep "inet "` / «Системные настройки → Сеть» (macOS).
 
 ### «Запустить прокси» не срабатывает
 
 - Проверьте, что путь в `[proxy] launcher` абсолютный и файл исполняемый
   (`chmod +x`).
+- На macOS для `.app` в `launcher` должен быть путь к бандлу
+  (`/Applications/Charles.app`), он запускается через `open -a`.
 - Запустите скрипт вручную из терминала — ошибки видны там, приложение
   их подавляет.
-- Логи: `journalctl --user -u android-proxy-tray -f` (если через systemd).
+- Логи: `journalctl --user -u android-proxy-tray -f` (Linux/systemd)
+  или `tail -f ~/Library/Logs/android-proxy-tray.log` (macOS/launchd).
+
+### macOS: `Permission denied: '/Applications/...app/'`
+
+`.app` — это каталог (бандл), а не исполняемый файл, поэтому запустить его
+напрямую нельзя. Укажите в `[proxy] launcher` путь к бандлу, например
+`/Applications/Charles.app` — приложение запустит его через `open -a`.
+Не указывайте внутренний бинарник и путь с хвостовым `/`.
 
 ### «Открыть конфиг» ничего не открывает
 
-- Проверьте `echo $VISUAL $EDITOR` — если обе пусты, используется `xdg-open`.
-- Убедитесь, что `xdg-open` установлен (`pacman -S xdg-utils`).
+- Проверьте `echo $VISUAL $EDITOR` — если обе пусты, используется
+  `open -t` (macOS) или `xdg-open` (Linux).
+- Linux: убедитесь, что `xdg-open` установлен (`pacman -S xdg-utils`).
 - Запустите `python main.py` из терминала — там будет строка
   `[config] открываю: ...` или причина ошибки.
 
@@ -444,6 +599,21 @@ pip install tomli-w
 - Смотрите в консоль: `[config] ошибка чтения ...` — значит TOML битый.
 - `launcher*` применяются к **следующему** запуску лаунчера; текущий процесс
   не перезапускается.
+
+### macOS: `adb: command not found` при автозапуске
+
+`launchd` не читает `~/.zshrc` и использует урезанный `PATH`. Решения:
+
+- прописать абсолютный путь: `[adb] bin = "/opt/homebrew/bin/adb"`;
+- либо добавить каталог с `adb` в `EnvironmentVariables → PATH` в plist;
+- после правки перезагрузить агент (`launchctl bootout` + `bootstrap`).
+
+### macOS: используются не те Python/пакеты
+
+Системный `/usr/bin/python3` — это Python 3.9, проект требует 3.11+.
+Убедитесь, что venv создан на Python из Homebrew
+(`python3.13 -m venv .venv`), и запускайте приложение через
+`.venv/bin/python`.
 
 ## Структура проекта
 

@@ -4,11 +4,11 @@
 
 ## Что это за проект
 
-Трей-приложение для Linux, управляющее HTTP-прокси на Android-устройствах
-через `adb`. Иконка в трее отражает суммарное состояние, меню позволяет
-включать/выключать прокси на одном устройстве или на всех сразу, менять
-адрес прокси, запускать/останавливать внешний процесс прокси (mitmproxy,
-squid, `ssh -D` и т.п.) и редактировать конфиг.
+Трей-приложение для Linux и macOS, управляющее HTTP-прокси на
+Android-устройствах через `adb`. Иконка в трее отражает суммарное
+состояние, меню позволяет включать/выключать прокси на одном устройстве
+или на всех сразу, менять адрес прокси, запускать/останавливать внешний
+процесс прокси (mitmproxy, squid, `ssh -D` и т.п.) и редактировать конфиг.
 
 Весь код — в одном файле `main.py` (~700 строк). Документация для
 пользователя — в `README.md` (на русском). Лицензия — GPL-3.0-or-later.
@@ -18,9 +18,13 @@ squid, `ssh -D` и т.п.) и редактировать конфиг.
 - Python 3.11+ (используются `tomllib`, синтаксис `bool | None`,
   `str | None`).
 - Зависимости: `pystray`, `Pillow`, `PyGObject` (модуль `gi`, бэкенд
-  AppIndicator), `tomli-w` (запись TOML; чтение работает без него).
-- Системные пакеты: `android-tools` (adb), `gtk3`,
-  `libappindicator-gtk3`, `tk` (диалоги tkinter).
+  AppIndicator, **только Linux**), `pyobjc-framework-Cocoa` (бэкенд
+  `darwin`, **только macOS**), `tomli-w` (запись TOML; чтение работает
+  без него).
+- Системные пакеты: Linux — `android-tools` (adb), `gtk3`,
+  `libappindicator-gtk3`, `tk` (диалоги tkinter). macOS —
+  `android-platform-tools` и Python 3.11+ из Homebrew; диалоги
+  реализованы через `osascript`, `tkinter` не нужен.
 
 Зависимостей-файлов (`requirements.txt`, `pyproject.toml`) нет —
 список пакетов живёт в `README.md`. Не добавляйте их без необходимости;
@@ -41,29 +45,40 @@ python main.py                      # ручной запуск, иконка в
 adb devices                         # должно быть хотя бы одно устройство в состоянии device
 ```
 
-Для GUI-проверок нужны реальные `adb`, AppIndicator и настроенная
-сессия — в headless-окружении приложение не запустится. В таком случае
-явно сообщайте пользователю, что ручная проверка не выполнена.
+Для GUI-проверок нужны реальные `adb`, бэкенд трея (AppIndicator на
+Linux, Cocoa на macOS) и настроенная графическая сессия — в headless- или
+SSH-окружении приложение не запустится. В таком случае явно сообщайте
+пользователю, что ручная проверка не выполнена. На macOS используйте
+Python 3.11+ из Homebrew (системный `/usr/bin/python3` — 3.9).
 
 ## Структура `main.py`
 
 Файл разбит комментариями-разделителями (`# ============ КОНФИГ ============`,
 `# ---------- ADB helpers ----------` и т.п.). Порядок:
 
-1. `os.environ["PYSTRAY_BACKEND"] = "appindicator"` — **обязательно до**
-   `import pystray`, иначе XOrg-бэкенд упадёт на кириллице в заголовке.
-2. `DEFAULT_CONFIG` — единственный источник дефолтов.
-3. Конфиг: `config_path()`, `load_config()`, `save_config()`,
+1. `IS_MACOS` и `os.environ["PYSTRAY_BACKEND"]` (`appindicator` на Linux,
+   `darwin` на macOS) — **обязательно до** `import pystray`, иначе
+   XOrg-бэкенд упадёт на кириллице в заголовке, а на macOS не найдётся
+   `gi`.
+2. `get_local_ip()` и `default_proxy_address()` — определяют адрес прокси
+   по умолчанию (IP компьютера + `:8888`, фолбэк `127.0.0.1:8888`) и
+   поэтому стоят **до** `DEFAULT_CONFIG`.
+3. `DEFAULT_CONFIG` — единственный источник дефолтов.
+4. Конфиг: `config_path()`, `load_config()`, `save_config()`,
    `ensure_config_file()`. Путь —
    `$XDG_CONFIG_HOME/android-proxy-tray/config.toml` (по умолчанию
-   `~/.config/...`).
-4. Функции-помощники: `get_local_ip()`, `adb_cmd()`, `list_devices()`,
-   `get_proxy_state()`, `set_proxy()`.
-5. Диалоги и внешние процессы: `ask_proxy_address()`, `ask_file_path()`,
+   `~/.config/...`; на macOS путь тот же).
+5. Функции-помощники: `adb_cmd()`, `list_devices()`,
+   `get_proxy_state()`, `set_proxy()`, `call_on_main_thread()`, а также
+   macOS-хелперы `is_macos_app()`, `macos_app_running()`,
+   `macos_app_bundle_id()`.
+6. Диалоги и внешние процессы: `ask_proxy_address()`, `ask_file_path()`
+   (на Linux — tkinter, на macOS — `osascript`/AppleScript),
    `open_in_editor()`.
-6. `make_icon(enabled)` — иконка рисуется через Pillow.
-7. Класс `ProxyTrayApp` — состояние, меню, действия, лаунчер, цикл опроса.
-8. Точка входа `if __name__ == "__main__": ProxyTrayApp().run()`.
+7. `make_icon(enabled, template=False)` — иконка рисуется через Pillow;
+   `template=True` для macOS (монохромная, состояние — формой).
+8. Класс `ProxyTrayApp` — состояние, меню, действия, лаунчер, цикл опроса.
+9. Точка входа `if __name__ == "__main__": ProxyTrayApp().run()`.
 
 ### Важные особенности реализации
 
@@ -78,15 +93,21 @@ adb devices                         # должно быть хотя бы одн
 - `self.states: dict[serial, bool | None]` под `self._lock`; `None`
   означает «неизвестно» и показывается как `?`.
 - Меню **пересобирается целиком** в `_refresh_ui()` (иконка + `title` +
-  `menu`). Не мутируйте пункты меню на месте — меняйте `self.states` и
-  вызывайте `_refresh_ui()`. Обработчики замыкают актуальный `state`,
-  поэтому проверки доступности в `enabled=` дополнительно читают
-  `self.states`.
-- Фоновый поток `_poll_loop()` опрашивает `adb` каждые
-  `POLL_INTERVAL` секунд и останавливается через `self._stop`
-  (`threading.Event`). Все обращения к `pystray.Icon` — только из
-  обработчиков/`_refresh_ui`, не из потока опроса напрямую (сейчас
-  `_refresh_ui` вызывается из потока — учитывайте это при правках).
+  `menu`), но только когда изменился отпечаток `self._ui_key` (состояния,
+  адрес, лаунчер). Не мутируйте пункты меню на месте — меняйте
+  `self.states` и вызывайте `_refresh_ui()`. Обработчики замыкают
+  актуальный `state`, поэтому проверки доступности в `enabled=`
+  дополнительно читают `self.states`.
+- Фоновый поток `_poll_loop()` опрашивает `adb` каждые `POLL_INTERVAL`
+  секунд и останавливается через `self._stop` (`threading.Event`).
+  Обновление UI из потока идёт через `call_on_main_thread()`: на macOS
+  AppKit можно трогать только из главного потока.
+- На macOS иконка — template-изображение (цвет игнорируется), поэтому
+  `make_icon(..., template=True)` кодирует состояние формой. Не убирайте
+  `template=IS_MACOS` в `__init__` и `_refresh_ui`.
+- Поток опроса запускается из `_setup()`, который передаётся в
+  `icon.run(setup=...)`: setup вызывается после готовности цикла событий
+  и сам выставляет `icon.visible = True`.
 - `adb_cmd()` возвращает `None` при ошибке, вызывает `print` с префиксом
   `[adb error]`/`[error]` и никогда не бросает исключений. Ошибки не
   пробрасываются в UI.
@@ -99,6 +120,14 @@ adb devices                         # должно быть хотя бы одн
   запускается с `start_new_session=True`, при выходе получает `SIGTERM`,
   через 5 с — `SIGKILL`. При перечитывании конфига запущенный процесс
   **не** перезапускается.
+- macOS `.app`-бандлы (например, `/Applications/Charles.app`) — отдельная
+  ветка лаунчера: запуск `open -a` (аргументы через `--args`,
+  `launcher_cwd` игнорируется), состояние через `macos_app_running()`
+  (`pgrep -f` по `<бандл>/Contents/MacOS/`), остановка — AppleScript
+  `quit` по `CFBundleIdentifier` из `macos_app_bundle_id()`, затем
+  `pkill`/`pkill -9`. Хвостовой `/` убирается
+  `normalize_launcher_path()` при загрузке конфига, перечитывании и выборе
+  файла.
 - Внешние редакторы и лаунчер запускаются через `subprocess.Popen` с
   подавленным выводом; ошибки логируются, но не всплывают в UI.
 
@@ -111,12 +140,14 @@ adb devices                         # должно быть хотя бы одн
   двойные кавычки, f-строки.
 - Логи — только `print()` с тегом в квадратных скобках в начале:
   `[config]`, `[adb error]`, `[error]`, `[ui]`, `[launcher]`,
-  `[poll error]`. Логи идут в stdout/stderr (systemd/journald).
+  `[poll error]`. Логи идут в stdout/stderr (systemd/journald на Linux,
+  лог-файл launchd на macOS).
 - Ошибки внешних вызовов обрабатываются локально (`try/except` с
   печатью причины); приложение не должно падать из-за `adb`, редактора
   или лаунчера.
 - Кириллица в UI — норма, но помните про `PYSTRAY_BACKEND`
-  (см. «Устранение неполадок» в README).
+  (см. «Устранение неполадок» в README). На macOS используется бэкенд
+  `darwin`, на Linux — `appindicator`; переключать вручную не нужно.
 - Новые файлы `.py` начинайте с docstring и блока лицензии GPL-3.0+
   (шапка уже есть в `main.py` — копируйте её, заменив копирайт).
 - Не добавляйте зависимости, которые нельзя поставить через `pip` в
