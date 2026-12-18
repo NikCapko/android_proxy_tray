@@ -717,18 +717,18 @@ class ProxyTrayApp:
         label = {True: "ВКЛ", False: "ВЫКЛ", None: "?"}[state]
         return pystray.Menu(
             pystray.MenuItem(
-                f"[{serial}]  прокси: {label}",
+                f"[{serial}]  прокси на устройстве: {label}",
                 None,
                 enabled=False,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Включить прокси",
+                "Включить прокси на устройстве",
                 self._make_toggle(serial, True),
                 enabled=lambda i: state is not True,
             ),
             pystray.MenuItem(
-                "Выключить прокси",
+                "Выключить прокси на устройстве",
                 self._make_toggle(serial, False),
                 enabled=lambda i: state is not False,
             ),
@@ -762,12 +762,12 @@ class ProxyTrayApp:
                 ),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(
-                    "Включить прокси",
+                    "Включить прокси на устройстве",
                     self._make_toggle(serial, True),
                     enabled=lambda i: self.states.get(serial) is not True,
                 ),
                 pystray.MenuItem(
-                    "Выключить прокси",
+                    "Выключить прокси на устройстве",
                     self._make_toggle(serial, False),
                     enabled=lambda i: self.states.get(serial) is not False,
                 ),
@@ -782,12 +782,12 @@ class ProxyTrayApp:
                 pystray.MenuItem("Устройства", pystray.Menu(*device_items)),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(
-                    "Включить на всех",
+                    "Включить на всех устройствах",
                     self._on_enable_all,
                     enabled=lambda i: any_off,
                 ),
                 pystray.MenuItem(
-                    "Выключить на всех",
+                    "Выключить на всех устройствах",
                     self._on_disable_all,
                     enabled=lambda i: any_on,
                 ),
@@ -806,13 +806,13 @@ class ProxyTrayApp:
                 self._on_edit_proxy,
             ),
             pystray.MenuItem(
-                f"Скрипт прокси: {PROXY_LAUNCHER or '(не задан)'}",
+                f"Прокси-сервер: {PROXY_LAUNCHER or '(не задан)'}",
                 self._on_edit_launcher,
             ),
             pystray.MenuItem(
-                "Остановить прокси"
+                "Остановить прокси-сервер"
                 if self._is_launcher_running()
-                else "Запустить прокси",
+                else "Запустить прокси-сервер",
                 self._on_stop_launcher
                 if self._is_launcher_running()
                 else self._on_start_launcher,
@@ -941,7 +941,7 @@ class ProxyTrayApp:
     def _start_launcher(self):
         global PROXY_LAUNCHER
         if not PROXY_LAUNCHER:
-            print("[launcher] путь не задан — откройте «Настройки прокси…»")
+            print("[launcher] путь не задан — выберите пункт «Прокси-сервер: …»")
             return
         if self._is_launcher_running():
             print("[launcher] уже запущен")
@@ -1059,9 +1059,9 @@ class ProxyTrayApp:
 
     def _on_edit_launcher(self, icon, item):
         global PROXY_LAUNCHER, LAUNCHER_ARGS, LAUNCHER_CWD
-        title = "Путь к скрипту/программе прокси"
+        title = "Программа прокси-сервера (скрипт или файл)"
         if IS_MACOS:
-            title = "Путь к скрипту или .app прокси"
+            title = "Программа прокси-сервера (скрипт или .app)"
         path = ask_file_path(title, initial=PROXY_LAUNCHER)
         if path is None:
             return
